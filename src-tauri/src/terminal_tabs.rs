@@ -4069,6 +4069,7 @@ fn terminal_favicon(
         for relative in [
             "favicon.ico",
             "public/favicon.ico",
+            "public/app-icon.png",
             "assets/icon-prod-ios.png",
             "assets/icon.png",
         ] {
