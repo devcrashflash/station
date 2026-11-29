@@ -1,4 +1,6 @@
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const UPDATE_CHECK_RETRY_INTERVAL_MS = 5 * 60 * 1000;
+export const UPDATE_CHECK_TIMEOUT_MS = 30 * 1000;
 export const LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY = "dcf-last-automatic-update-check-v1";
 export const UPDATE_HISTORY_STORAGE_KEY = "dcf-update-history-v1";
 export const BUILD_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : null;
@@ -94,6 +96,8 @@ export class AppUpdateManager {
     storage = globalThis.window?.localStorage,
     nowFn = Date.now,
     currentVersion = BUILD_VERSION,
+    windowTarget = globalThis.window,
+    documentTarget = globalThis.document,
   }) {
     this.desktop = desktop;
     this.adapter = adapter;
@@ -102,6 +106,8 @@ export class AppUpdateManager {
     this.clearIntervalFn = clearIntervalFn;
     this.storage = storage;
     this.nowFn = nowFn;
+    this.windowTarget = windowTarget;
+    this.documentTarget = documentTarget;
     this.listeners = new Set();
     this.promptedVersions = new Set();
     this.updateResource = null;
@@ -151,10 +157,30 @@ export class AppUpdateManager {
     return ["installing", "restarting", "restart-required"].includes(this.state.phase);
   }
 
+  checkIfDue = () => {
+    if (!this.running || this.inFlightCheck || this.installationActive) return;
+    const now = this.nowFn();
+    const { lastSuccessfulCheckAt, lastCheckAttemptAt } = this.state;
+    if (lastSuccessfulCheckAt && now - lastSuccessfulCheckAt < this.intervalMs) return;
+    if (lastCheckAttemptAt && now - lastCheckAttemptAt < UPDATE_CHECK_RETRY_INTERVAL_MS) return;
+    return this.check({ manual: false });
+  };
+
+  handleResume = () => {
+    this.checkIfDue()?.catch(() => {});
+  };
+
+  handleVisibilityChange = () => {
+    if (this.documentTarget?.visibilityState === "visible") this.handleResume();
+  };
+
   async start() {
     if (!this.desktop || this.running) return;
     this.running = true;
     const runId = ++this.runId;
+    this.windowTarget?.addEventListener("focus", this.handleResume);
+    this.windowTarget?.addEventListener("online", this.handleResume);
+    this.documentTarget?.addEventListener("visibilitychange", this.handleVisibilityChange);
     this.timerId = this.setIntervalFn(() => {
       this.check({ manual: false }).catch(() => {});
     }, this.intervalMs);
@@ -167,6 +193,9 @@ export class AppUpdateManager {
   async stop() {
     this.running = false;
     this.runId += 1;
+    this.windowTarget?.removeEventListener("focus", this.handleResume);
+    this.windowTarget?.removeEventListener("online", this.handleResume);
+    this.documentTarget?.removeEventListener("visibilitychange", this.handleVisibilityChange);
     if (this.timerId !== null) {
       this.clearIntervalFn(this.timerId);
       this.timerId = null;
@@ -340,7 +369,7 @@ export function createTauriUpdateAdapter() {
   return {
     async check() {
       const [updater] = await modules();
-      return updater.check();
+      return updater.check({ timeout: UPDATE_CHECK_TIMEOUT_MS });
     },
     async relaunch() {
       const [, process] = await modules();

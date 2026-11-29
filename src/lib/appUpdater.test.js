@@ -5,6 +5,7 @@ import {
   AppUpdateManager,
   LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY,
   UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_CHECK_RETRY_INTERVAL_MS,
   UPDATE_HISTORY_STORAGE_KEY,
   formatLastAutomaticUpdateCheck,
   readLastAutomaticUpdateCheck,
@@ -126,6 +127,72 @@ test("restores the last automatic check and does not replace it for manual check
   await manager.check();
   assert.equal(manager.snapshot().lastAutomaticCheckAt, previous);
   assert.equal(readLastAutomaticUpdateCheck(storage), previous);
+});
+
+test("overdue checks catch up on focus, visibility, and reconnect and stop listening on cleanup", async () => {
+  for (const event of ["focus", "visibilitychange", "online"]) {
+    const windowTarget = new EventTarget();
+    const documentTarget = new EventTarget();
+    documentTarget.visibilityState = "hidden";
+    let now = 1_800_000_000_000;
+    let checks = 0;
+    const manager = new AppUpdateManager({
+      desktop: true,
+      adapter: { async check() { checks += 1; return null; } },
+      storage: memoryStorage(),
+      nowFn: () => now,
+      windowTarget,
+      documentTarget,
+      setIntervalFn() { return 1; },
+      clearIntervalFn() {},
+    });
+    const target = event === "visibilitychange" ? documentTarget : windowTarget;
+    await manager.start();
+    target.dispatchEvent(new Event(event));
+    assert.equal(checks, 1, "fresh checks do not repeat on resume");
+    now += 3 * 24 * 60 * 60 * 1000;
+    if (event === "visibilitychange") {
+      target.dispatchEvent(new Event(event));
+      assert.equal(checks, 1, "hiding the app does not check");
+      documentTarget.visibilityState = "visible";
+    }
+    target.dispatchEvent(new Event(event));
+    target.dispatchEvent(new Event(event));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(checks, 2, "resume events share one catch-up check");
+    assert.equal(manager.snapshot().lastSuccessfulCheckAt, now);
+    await manager.stop();
+    now += UPDATE_CHECK_INTERVAL_MS;
+    target.dispatchEvent(new Event(event));
+    assert.equal(checks, 2, "cleanup prevents further checks");
+    await manager.start();
+    assert.equal(checks, 3, "restarting still checks immediately");
+    await manager.stop();
+  }
+});
+
+test("failed overdue checks retry on resume without a focus event request storm", async () => {
+  const windowTarget = new EventTarget();
+  let now = 1_800_000_000_000;
+  let checks = 0;
+  const manager = new AppUpdateManager({
+    desktop: true,
+    adapter: { async check() { checks += 1; if (checks === 1) throw new Error("offline"); return null; } },
+    storage: memoryStorage(),
+    nowFn: () => now,
+    windowTarget,
+    setIntervalFn() { return 1; },
+    clearIntervalFn() {},
+  });
+  await manager.start();
+  windowTarget.dispatchEvent(new Event("focus"));
+  assert.equal(checks, 1);
+  now += UPDATE_CHECK_RETRY_INTERVAL_MS;
+  windowTarget.dispatchEvent(new Event("online"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checks, 2);
+  assert.equal(manager.snapshot().lastSuccessfulCheckAt, now);
+  await manager.stop();
 });
 
 test("formats automatic update checks in local time and handles missing values", () => {

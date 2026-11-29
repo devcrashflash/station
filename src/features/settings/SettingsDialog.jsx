@@ -603,7 +603,7 @@ function UpdatesTab({ updater }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Station checks for signed updates when it starts and every six hours while it is running. Installation requires choosing Install &amp; Restart.
+        Station checks for signed updates when it starts and every six hours while it is running, and catches up on overdue checks when you return to the app or reconnect. Installation requires choosing Install &amp; Restart.
       </p>
     </FieldSet>
   );
