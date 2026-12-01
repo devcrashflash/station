@@ -45,10 +45,18 @@ import {
 import { createTerminalDirectorySync } from "@/lib/terminalDirectorySync";
 import { terminalCellLetterSpacing } from "@/lib/terminalFonts";
 import { createTerminalFileDropController } from "@/lib/terminalFileDrop";
-import { registerTerminalClipboard } from "@/lib/terminalClipboard";
+import {
+  createTerminalClipboardWriter,
+  registerTerminalClipboard,
+  registerTerminalCopyHandler,
+} from "@/lib/terminalClipboard";
 import { useSynchronizedTheme } from "@/lib/theme";
 
 const TerminalDropRegistry = createContext(null);
+const writeTerminalClipboard = createTerminalClipboardWriter({
+  isNative: isTauri(),
+  writeNative: (text) => invoke("plugin:clipboard-manager|write_text", { text }),
+});
 
 const DARK_TERMINAL_THEME = {
   background: "#000000",
@@ -121,39 +129,6 @@ function syncTerminalScrollbackState(terminal) {
     "terminal-has-scrollback",
     terminal.buffer.active.baseY > 0,
   );
-}
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // Fall back for webviews that expose the Clipboard API without granting access.
-    }
-  }
-
-  const previouslyFocused = document.activeElement;
-  const textarea = document.createElement("textarea");
-  try {
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    Object.assign(textarea.style, {
-      position: "fixed",
-      opacity: "0",
-      pointerEvents: "none",
-    });
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand("copy");
-  } catch {
-    // Copy on selection is intentionally silent when no clipboard path is available.
-  } finally {
-    textarea.remove();
-    if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
-      previouslyFocused.focus({ preventScroll: true });
-    }
-  }
 }
 
 function openTerminalWithConsistentFontMeasurement(terminal, host) {
@@ -465,7 +440,7 @@ function TerminalPane({
         terminal.getSelection(),
         searchOpenRef.current,
       );
-      if (selection !== null) void copyTextToClipboard(selection);
+      if (selection !== null) void writeTerminalClipboard(selection);
     });
     const directorySync = createTerminalDirectorySync(() => (
       invoke("refresh_terminal_cwd", { tabId, paneId: pane.paneId })
@@ -481,11 +456,8 @@ function TerminalPane({
       invoke("terminal_set_cwd", { tabId, paneId: pane.paneId, ...cwd }).catch(() => {});
       return true;
     });
-    const clipboardDisposable = registerTerminalClipboard(terminal, (text) => (
-      isTauri()
-        ? invoke("plugin:clipboard-manager|write_text", { text })
-        : navigator.clipboard.writeText(text)
-    ));
+    const copyDisposable = registerTerminalCopyHandler(terminal, writeTerminalClipboard);
+    const clipboardDisposable = registerTerminalClipboard(terminal, writeTerminalClipboard);
     const resizeObserver = new ResizeObserver(() => {
       fit.fit();
       syncTerminalScrollbackState(terminal);
@@ -508,6 +480,7 @@ function TerminalPane({
       directorySync.dispose();
       window.removeEventListener("focus", directorySync.request);
       cwdDisposable.dispose();
+      copyDisposable.dispose();
       clipboardDisposable.dispose();
       fileLinksDisposable.dispose();
       linkModifier.dispose();
