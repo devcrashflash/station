@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Archive, BookOpen, Camera, ChevronDown, ChevronUp, Clapperboard, File, FileCode, FileText, Image, Layers, Music, Paintbrush, PanelsTopLeft, PenTool, Presentation, Sheet, Star, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FILE_SEARCH_TYPES, quickFileSearchTypes, readFileSearchFavorites, saveFileSearchFavorites } from "@/lib/fileSearch";
+import { FILE_SEARCH_TYPES, quickFileSearchTypes, readFileSearchFavorites, saveFileSearchFavorites, selectedFileSearchTypes, toggleFileSearchType } from "@/lib/fileSearch";
 
 export const fileTypeIcons = { file: File, image: Image, document: FileText, text: FileText, code: FileCode, spreadsheet: Sheet, presentation: Presentation, audio: Music, video: Video, archive: Archive, adobe: Layers, photoshop: Paintbrush, illustrator: PenTool, indesign: BookOpen, effects: Clapperboard, camera: Camera, design: PanelsTopLeft };
 
 export function FileTypeFilters({ value, onChange, disabled, onNotice }) {
   const [favorites, setFavorites] = useState(readFileSearchFavorites);
   const [expanded, setExpanded] = useState(false);
+  const selected = selectedFileSearchTypes(value);
   const quickTypes = quickFileSearchTypes(value, favorites);
 
   function toggleFavorite(type) {
@@ -21,12 +22,14 @@ export function FileTypeFilters({ value, onChange, disabled, onNotice }) {
 
   function typeButton(type) {
     const Icon = fileTypeIcons[type.icon];
-    return <Button key={type.id} size="xs" type="button" className="min-w-0 flex-1 justify-start" variant={value === type.id ? "secondary" : "ghost"} aria-pressed={value === type.id} disabled={disabled} onClick={() => onChange(type.id)}><Icon /><span className="truncate">{type.label}</span></Button>;
+    const pressed = type.id === "all" ? selected.length === 0 : selected.includes(type.id);
+    return <Button key={type.id} size="xs" type="button" className="min-w-0 flex-1 justify-start" variant={pressed ? "secondary" : "ghost"} aria-pressed={pressed} disabled={disabled} onClick={() => onChange(toggleFileSearchType(value, type.id))}><Icon /><span className="truncate">{type.label}</span></Button>;
   }
 
   return <div className="space-y-2" role="group" aria-label="File type filters">
     <div className="space-y-2">
       <h3 className="text-xs font-medium">Types</h3>
+      <p className="text-[11px] text-muted-foreground">Select one or more types. Files matching any selected type are included.</p>
       <div className="grid gap-1" role="group" aria-label="Quick file types">{quickTypes.map(typeButton)}</div>
       <Button size="xs" type="button" variant="outline" className="w-full" aria-expanded={expanded} aria-controls="file-search-type-options" onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronUp /> : <ChevronDown />}{expanded ? "Fewer types" : "More types"}</Button>
     </div>

@@ -1,3 +1,4 @@
+import { fileSearchIcons } from "./fileSearchVisuals.js";
 import { defaultQuickstartRules, migrateLegacyComposeQuickstartRules, validateQuickstartRules } from "./terminalQuickstart.js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -93,9 +94,9 @@ export const api = {
       ? ["codexCli", "codexDesktop", "claudeCli", "claudeDesktop"]
       : []
   )),
-  fileSearchIcon: ({ path }) => call("file_search_icon", { path }, () => null),
   fileSearchThumbnail: ({ path }) => call("file_search_thumbnail", { path }, () => null),
   searchFiles: (payload, options) => searchLocalFiles(payload, options),
+  describeSearchDirectories: (paths) => call("describe_search_directories", { paths }, () => []),
   listSearchDirectory: ({ directory } = {}) => call("list_search_directory", { directory }, () => Promise.reject(new Error("File Search requires the macOS desktop app."))),
   lifecycleSettings: () => call("lifecycle_settings", {}, () => ({
     ...DEFAULT_LIFECYCLE_SETTINGS,
@@ -353,11 +354,21 @@ async function searchLocalFiles(payload, { onProgress, signal } = {}) {
   if (signal?.aborted) return { results: [], truncated: false, cancelled: true };
   const requestId = crypto.randomUUID();
   const channel = new Channel();
-  channel.onmessage = (result) => { if (!signal?.aborted) onProgress?.(result); };
+  let delivery = Promise.resolve();
+  channel.onmessage = (result) => {
+    delivery = delivery.then(async () => {
+      if (signal?.aborted) return;
+      await fileSearchIcons.prime(result.results);
+      if (!signal?.aborted) onProgress?.(result);
+    }).catch(() => {});
+  };
   const cancel = () => { void invoke("cancel_file_search", { requestId }).catch(() => {}); };
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    return await invoke("search_files", { ...payload, requestId, onUpdate: channel });
+    const result = await invoke("search_files", { ...payload, requestId, onUpdate: channel });
+    await delivery;
+    if (!signal?.aborted) await fileSearchIcons.prime(result.results);
+    return result;
   } finally {
     channel.onmessage = () => {};
     signal?.removeEventListener("abort", cancel);

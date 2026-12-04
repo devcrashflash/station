@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { FolderOpen } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Trash2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useDirectoryFavorites } from "./useDirectoryFavorites";
 import { api } from "@/lib/api";
 import {
   DEFAULT_FILE_SEARCH_START_DIRECTORY, FILE_SEARCH_REQUIRED_MESSAGE, FILE_SEARCH_SETTINGS_CHANGED_EVENT,
@@ -16,6 +17,7 @@ export function FileSearchSettings({ enabled = true, onEnabledChange }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const supported = supportsFileSearch();
+  const favorites = useDirectoryFavorites(supported);
 
   async function browse() {
     setBusy(true);
@@ -68,6 +70,25 @@ export function FileSearchSettings({ enabled = true, onEnabledChange }) {
             </div>
             <p className="text-xs text-muted-foreground">File Search starts in your Documents folder by default. Choose another directory or enter its full path. Saving also switches File Search to this directory.</p>
           </Field>
+          <section className="space-y-2 border-t pt-4" aria-label="Favorite directories settings">
+            <h3 className="text-sm font-medium">Favorite directories</h3>
+            <p className="text-xs text-muted-foreground">Drag directories into the favorites bar in File Search, or add them here. Shortcuts are saved by Station.</p>
+            <ul className="space-y-2">
+              {favorites.paths.map((favorite, index) => <li key={favorite} className="flex min-w-0 items-center gap-2 rounded-md border p-2">
+                <span className="min-w-0 flex-1 truncate text-xs" title={favorite}>{favorite}</span>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${favorite} up`} disabled={index === 0} onClick={() => { try { favorites.move(favorite, -1); } catch (error) { setError(error.message); } }}><ArrowUp /></Button>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${favorite} down`} disabled={index === favorites.paths.length - 1} onClick={() => { try { favorites.move(favorite, 1); } catch (error) { setError(error.message); } }}><ArrowDown /></Button>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove shortcut ${favorite}`} onClick={() => { try { favorites.remove(favorite); } catch (error) { setError(error.message); } }}><Trash2 /></Button>
+              </li>)}
+            </ul>
+            <Button type="button" variant="outline" size="sm" disabled={!supported || busy} onClick={async () => {
+              setBusy(true); setError("");
+              try { const selected = await api.chooseDirectory(); if (selected) await favorites.add([selected]); }
+              catch (error) { setError(error.message); }
+              finally { setBusy(false); }
+            }}><FolderOpen />Add directory</Button>
+            {favorites.error && <p className="text-xs text-destructive" role="alert">{favorites.error}</p>}
+          </section>
           {!supported && <p className="text-sm text-muted-foreground">{FILE_SEARCH_REQUIRED_MESSAGE}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={!supported || busy}>{busy ? "Working…" : "Save"}</Button>

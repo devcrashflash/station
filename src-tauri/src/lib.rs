@@ -36,7 +36,12 @@ use jira::*;
 mod lifecycle;
 mod programs;
 mod file_search;
+mod file_search_actions;
 mod file_previews;
+#[cfg(target_os = "macos")]
+mod native_file_preview;
+#[cfg(target_os = "macos")]
+mod native_file_drag;
 mod terminal_tabs;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -1738,6 +1743,10 @@ pub fn run() {
             app.manage(ai_session_monitor);
             #[cfg(target_os = "macos")]
             install_workspace_menu(app)?;
+            #[cfg(target_os = "macos")]
+            if let Err(error) = native_file_drag::install_event_monitor() {
+                eprintln!("File dragging unavailable: {error}");
+            }
             lifecycle::setup(
                 app,
                 background_launch,
@@ -1773,9 +1782,14 @@ pub fn run() {
             file_search::search_files,
             file_search::cancel_file_search,
             file_search::list_search_directory,
+            file_search::describe_search_directories,
             file_search::open_search_file,
+            file_search_actions::copy_search_item,
+            file_search_actions::trash_search_item,
+            file_search::preview_search_file,
+            file_search::drag_search_file,
             file_previews::file_search_thumbnail,
-            file_previews::file_search_icon,
+            file_previews::file_search_icons,
             ai_sessions::detect_ai_sources,
             ai_sessions::latest_ai_sessions,
             ai_sessions::latest_ai_session_status,

@@ -66,8 +66,19 @@ export function saveFileSearchFavorites(ids, storage = globalThis.localStorage) 
   return favorites;
 }
 
+export function selectedFileSearchTypes(value) {
+  const ids = Array.isArray(value) ? value : value ? [value] : [];
+  return ids.includes("all") ? [] : validFavoriteTypes(ids);
+}
+
+export function toggleFileSearchType(value, id) {
+  if (id === "all") return [];
+  const selected = selectedFileSearchTypes(value);
+  return selected.includes(id) ? selected.filter((item) => item !== id) : selectedFileSearchTypes([...selected, id]);
+}
+
 export function quickFileSearchTypes(selected, favorites) {
-  const ids = [...new Set(["all", ...validFavoriteTypes(favorites), selected])];
+  const ids = [...new Set(["all", ...validFavoriteTypes(favorites), ...selectedFileSearchTypes(selected)])];
   return ids.map((id) => FILE_SEARCH_TYPES.find((type) => type.id === id)).filter(Boolean);
 }
 
@@ -158,7 +169,7 @@ export function createFileSearchController(search, publish, { schedule = setTime
       const current = ++generation;
       cancel(timer);
       running?.abort();
-      const active = Boolean(query.trim() || options.dateAfter != null || options.dateBefore != null || (options.fileType && options.fileType !== "all"));
+      const active = Boolean(query.trim() || options.dateAfter != null || options.dateBefore != null || selectedFileSearchTypes(options.fileTypes ?? options.fileType).length);
       emit({ ...emptyFileSearch(), loading: active });
       if (!active) return;
       timer = schedule(async () => {
@@ -188,4 +199,62 @@ export function createFileSearchController(search, publish, { schedule = setTime
       running?.abort();
     },
   };
+}
+
+const fileTimestampFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+export function formatFileSearchTimestamp(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : fileTimestampFormatter.format(date);
+}
+
+export const FILE_SEARCH_SORT_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "name-asc", label: "Name (A–Z)" },
+  { value: "name-desc", label: "Name (Z–A)" },
+  { value: "created-desc", label: "Created (newest first)" },
+  { value: "created-asc", label: "Created (oldest first)" },
+  { value: "modified-desc", label: "Modified (newest first)" },
+  { value: "modified-asc", label: "Modified (oldest first)" },
+];
+const fileNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export function fileSearchEntryDirectory(entry) {
+  const path = entry.path || "";
+  const separator = path.lastIndexOf("/");
+  return separator <= 0 ? "/" : path.slice(0, separator);
+}
+
+export function sortFileSearchEntries(entries, order = "auto") {
+  const [field, direction] = (FILE_SEARCH_SORT_OPTIONS.some(option => option.value === order) ? order : "name-asc").split("-");
+  const sign = direction === "desc" ? -1 : 1;
+  return [...entries].sort((a, b) => {
+    const names = fileNameCollator.compare(a.name, b.name) || fileNameCollator.compare(a.path, b.path);
+    if (field === "auto") {
+      const left = fileSearchEntryDirectory(a), right = fileSearchEntryDirectory(b);
+      const depth = path => path.split("/").filter(Boolean).length;
+      return depth(left) - depth(right) || fileNameCollator.compare(left, right) || names;
+    }
+    if (field === "name") return sign * names;
+    const key = field === "created" ? "createdAt" : "modifiedAt";
+    const left = a[key], right = b[key];
+    const hasLeft = typeof left === "number" && Number.isFinite(left);
+    const hasRight = typeof right === "number" && Number.isFinite(right);
+    if (hasLeft !== hasRight) return hasLeft ? -1 : 1;
+    return (hasLeft ? sign * (left - right) : 0) || names;
+  });
+}
+
+// Keep explicit name/date ordering intact by grouping only consecutive entries.
+export function groupFileSearchEntries(entries) {
+  const groups = [];
+  for (const entry of entries) {
+    const directory = fileSearchEntryDirectory(entry);
+    let group = groups.at(-1);
+    if (!group || group.directory !== directory) {
+      group = { directory, entries: [] };
+      groups.push(group);
+    }
+    group.entries.push(entry);
+  }
+  return groups;
 }

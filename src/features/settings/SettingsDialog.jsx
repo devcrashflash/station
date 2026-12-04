@@ -108,7 +108,7 @@ const settingsSections = [
   { id: "review", label: "Review", description: "Pull and merge request reviews", icon: GitPullRequest },
   { id: "ai-sessions", label: "AI Sessions", description: "Runners and refresh rate", icon: Bot },
   { id: "directories", label: "Directories", description: "Local source folders", icon: FolderOpen },
-  { id: "file-search", label: "File Search", description: "Starting directory", icon: FolderOpen },
+  { id: "file-search", label: "File Search", description: "Starting directory and favorites", icon: FolderOpen },
   { id: "quick-capture", label: "Quick Capture", description: "Global capture overlay", icon: Keyboard },
   { id: "activity", label: "Activity", description: "Activity navigation", icon: Activity },
   { id: "appearance", label: "Appearance", description: "Color theme", icon: Palette },

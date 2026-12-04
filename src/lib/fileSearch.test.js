@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createFileSearchController, directoryBreadcrumbs, fileSearchDateBounds, fileSearchTimeline, timelineDayDate, timelineDateRange, normalizeFileSearchExclusions, readFileSearchExclusions, saveFileSearchExclusions, supportsFileSearch, ADOBE_FILE_SEARCH_TYPES, FILE_SEARCH_TYPES, fileSearchTypeForEntry, readFileSearchStartingDirectory, saveFileSearchStartingDirectory, readFileSearchFavorites, saveFileSearchFavorites, quickFileSearchTypes } from "./fileSearch.js";
+import { createFileSearchController, directoryBreadcrumbs, fileSearchDateBounds, fileSearchTimeline, timelineDayDate, timelineDateRange, normalizeFileSearchExclusions, readFileSearchExclusions, saveFileSearchExclusions, supportsFileSearch, ADOBE_FILE_SEARCH_TYPES, FILE_SEARCH_TYPES, fileSearchTypeForEntry, readFileSearchStartingDirectory, saveFileSearchStartingDirectory, readFileSearchFavorites, saveFileSearchFavorites, quickFileSearchTypes, selectedFileSearchTypes, toggleFileSearchType } from "./fileSearch.js";
 
 test("favorite types persist, reject stale IDs, and preserve an explicitly empty list", () => {
   let saved = null;
@@ -293,13 +293,96 @@ test("native IPC forwards progress, cancels the matching request, and ignores la
     const updates = [];
     const pending = api.searchFiles({ query: "", directory: "/tmp", fileType: "images" }, { onProgress: (result) => updates.push(result), signal: abort.signal });
     callback({ index: 0, message: { results: [{ path: "/tmp/photo.JPG" }], scannedCount: 20 } });
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(updates[0].results[0].path, "/tmp/photo.JPG");
     abort.abort();
-    assert.equal(calls[1].command, "cancel_file_search");
-    assert.equal(calls[1].args.requestId, searchArgs.requestId);
+    const cancel = calls.find(({ command }) => command === "cancel_file_search");
+    assert.equal(cancel.args.requestId, searchArgs.requestId);
     resolveSearch({ results: [], cancelled: true });
     await pending;
     callback({ index: 1, message: { results: [{ path: "/late.png" }] } });
     assert.equal(updates.length, 1);
   } finally { globalThis.window = previous; }
+});
+
+test("result timestamps include date and time and unavailable timestamps stay empty", async () => {
+  const { formatFileSearchTimestamp } = await import("./fileSearch.js");
+  assert.equal(formatFileSearchTimestamp(null), "—");
+  assert.equal(formatFileSearchTimestamp(undefined), "—");
+  assert.equal(formatFileSearchTimestamp(NaN), "—");
+  assert.equal(formatFileSearchTimestamp(1700000000000), new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"}).format(1700000000000));
+});
+
+test("quick type selection toggles independently and All clears every selection", () => {
+  let value = toggleFileSearchType([], "adobe");
+  value = toggleFileSearchType(value, "pdf");
+  assert.deepEqual(value, ["adobe", "pdf"]);
+  assert.deepEqual(quickFileSearchTypes(value, []).map(type => type.id), ["all", "adobe", "pdf"]);
+  value = toggleFileSearchType(value, "adobe");
+  assert.deepEqual(value, ["pdf"]);
+  assert.deepEqual(toggleFileSearchType(value, "pdf"), []);
+  assert.deepEqual(toggleFileSearchType(value, "all"), []);
+  assert.deepEqual(selectedFileSearchTypes(["all", "pdf"]), []);
+});
+
+test("multiple types trigger a search without a filename, clearing types returns to browsing", async () => {
+  const calls = [];
+  const tasks = [];
+  const states = [];
+  const controller = createFileSearchController(async (query, options) => { calls.push(options); return { results: [], truncated: false }; }, state => states.push(state), {schedule: task => {tasks.push(task);}, cancel: () => {}});
+  controller.setQuery("", {fileTypes: ["adobe", "pdf"]});
+  await tasks.shift()();
+  assert.deepEqual(calls[0].fileTypes, ["adobe", "pdf"]);
+  controller.setQuery("", {fileTypes: []});
+  assert.equal(states.at(-1).loading, false);
+  assert.equal(tasks.length, 0);
+});
+
+test("sorting uses natural names, both date directions, and puts unavailable dates last without changing input", async () => {
+  const { sortFileSearchEntries } = await import("./fileSearch.js");
+  const entries = [
+    { name: "file10", path: "/10", createdAt: 20, modifiedAt: 10 },
+    { name: "file2", path: "/2", createdAt: 10, modifiedAt: 20 },
+    { name: "file1", path: "/1", createdAt: null, modifiedAt: null },
+  ];
+  const names = order => sortFileSearchEntries(entries, order).map(entry => entry.name);
+  assert.deepEqual(names("name-asc"), ["file1", "file2", "file10"]);
+  assert.deepEqual(names("name-desc"), ["file10", "file2", "file1"]);
+  assert.deepEqual(names("created-desc"), ["file10", "file2", "file1"]);
+  assert.deepEqual(names("created-asc"), ["file2", "file10", "file1"]);
+  assert.deepEqual(names("modified-desc"), ["file2", "file10", "file1"]);
+  assert.deepEqual(names("modified-asc"), ["file10", "file2", "file1"]);
+  assert.deepEqual(entries.map(entry => entry.name), ["file10", "file2", "file1"]);
+});
+
+test("Auto groups files by directory with less nested directories first", async () => {
+  const { sortFileSearchEntries, fileSearchEntryDirectory, FILE_SEARCH_SORT_OPTIONS } = await import("./fileSearch.js");
+  const entries = [
+    { name: "nested.txt", path: "/Documents/Z/deeper/nested.txt" },
+    { name: "b.txt", path: "/Documents/B/b.txt" },
+    { name: "z.txt", path: "/Documents/z.txt" },
+    { name: "a.txt", path: "/Documents/B/a.txt" },
+    { name: "root.txt", path: "/root.txt" },
+    { name: "sibling.txt", path: "/Documents/A/sibling.txt" },
+  ];
+  const sorted = sortFileSearchEntries(entries);
+  assert.deepEqual(sorted.map(entry => entry.name), ["root.txt", "z.txt", "sibling.txt", "a.txt", "b.txt", "nested.txt"]);
+  assert.equal(FILE_SEARCH_SORT_OPTIONS[0].value, "auto");
+  assert.equal(fileSearchEntryDirectory(entries[4]), "/");
+  assert.deepEqual(sorted.map(fileSearchEntryDirectory), ["/", "/Documents", "/Documents/A", "/Documents/B", "/Documents/B", "/Documents/Z/deeper"]);
+  assert.equal(entries[0].name, "nested.txt");
+});
+
+test("directory accordion groups preserve result order and separate repeated directory runs", async () => {
+  const { groupFileSearchEntries } = await import("./fileSearch.js");
+  const entries = [
+    { path: "/Documents/a.txt" },
+    { path: "/Documents/b.txt" },
+    { path: "/Documents/sub/c.txt" },
+    { path: "/Documents/d.txt" },
+  ];
+  const groups = groupFileSearchEntries(entries);
+  assert.deepEqual(groups.map(group => [group.directory, group.entries.length]), [["/Documents", 2], ["/Documents/sub", 1], ["/Documents", 1]]);
+  assert.deepEqual(groups.flatMap(group => group.entries), entries);
+  assert.deepEqual(groupFileSearchEntries([]), []);
 });

@@ -34,6 +34,106 @@ pub fn open_search_file(
         .map_err(|error| format!("Could not open this item: {error}"))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn validate_search_file_path(path: &str) -> Result<PathBuf, String> {
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() {
+        return Err("Choose an absolute local file path.".into());
+    }
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Cannot access this item: {error}"))?;
+    if !path.is_file() {
+        return Err("Choose a local file.".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn preview_search_file(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    path: String,
+) -> Result<(), String> {
+    if webview.label() != "main-content" {
+        return Err("File Search actions are only available in the main workspace.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let path = tauri::async_runtime::spawn_blocking(move || validate_search_file_path(&path))
+            .await
+            .map_err(|error| error.to_string())??;
+        let window = webview.window();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        app.run_on_main_thread(move || {
+            let result = (|| {
+                let pointer = window.ns_window().map_err(|error| error.to_string())?;
+                // Tauri supplies this live NSWindow; the closure is dispatched
+                // to AppKit's main thread and keeps the owning window handle.
+                let window = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
+                    .ok_or("The workspace window is unavailable.")?;
+                crate::native_file_preview::show(window, &path)
+            })();
+            let _ = sender.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            receiver.recv().map_err(|error| error.to_string())?
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, path);
+        Err("Quick Look requires macOS.".into())
+    }
+}
+
+#[tauri::command]
+pub async fn drag_search_file(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    path: String,
+) -> Result<bool, String> {
+    if webview.label() != "main-content" {
+        return Err("File Search actions are only available in the main workspace.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Emitter;
+        let path = tauri::async_runtime::spawn_blocking(move || validate_search_file_path(&path))
+            .await
+            .map_err(|error| error.to_string())??;
+        let window = webview.window();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        app.run_on_main_thread(move || {
+            let result = (|| {
+                let pointer = window.ns_window().map_err(|error| error.to_string())?;
+                // Tauri supplies a live NSWindow; all AppKit work runs on its
+                // main thread while the owning window handle remains alive.
+                let window = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
+                    .ok_or("The workspace window is unavailable.")?;
+                crate::native_file_drag::start(window, &path, move || {
+                    let _ = webview.emit_to(webview.label(), "file-search-drag-ended", ());
+                })
+            })();
+            let _ = sender.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            receiver.recv().map_err(|error| error.to_string())?
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, path);
+        Err("File dragging requires macOS.".into())
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchEntry {
@@ -41,6 +141,9 @@ pub struct FileSearchEntry {
     path: String,
     is_directory: bool,
     is_hidden: bool,
+    icon_key: String,
+    created_at: Option<i64>,
+    modified_at: Option<i64>,
 }
 
 fn path_is_hidden(path: &std::path::Path, directory: &std::path::Path) -> bool {
@@ -125,11 +228,24 @@ fn read_directory(directory: Option<&str>) -> Result<SearchDirectory, String> {
         let Some(full_path) = candidate.to_str() else {
             continue;
         };
+        let metadata = std::fs::symlink_metadata(&candidate).ok();
         entries.push(FileSearchEntry {
             name: entry.file_name().to_string_lossy().into_owned(),
             path: full_path.into(),
             is_directory: candidate.is_dir(),
             is_hidden: path_is_hidden(&candidate, &path),
+            icon_key: metadata
+                .as_ref()
+                .map(|metadata| crate::file_previews::file_icon_key(&candidate, metadata))
+                .unwrap_or_default(),
+            created_at: metadata
+                .as_ref()
+                .and_then(|metadata| metadata.created().ok())
+                .and_then(system_time_millis),
+            modified_at: metadata
+                .as_ref()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(system_time_millis),
         });
     }
     entries.sort_by(|left, right| {
@@ -159,6 +275,63 @@ pub async fn list_search_directory(directory: Option<String>) -> Result<SearchDi
     {
         let _ = directory;
         Err("File Search requires the macOS desktop app.".into())
+    }
+}
+
+fn describe_directories(paths: Vec<String>) -> Result<Vec<FileSearchEntry>, String> {
+    if paths.len() > 128 {
+        return Err("Add at most 128 directory shortcuts at a time.".into());
+    }
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for input in paths {
+        let Ok(path) = resolve_directory(Some(&input)) else {
+            continue;
+        };
+        let Some(full_path) = path.to_str() else {
+            continue;
+        };
+        if !seen.insert(full_path.to_owned()) {
+            continue;
+        }
+        let Ok(metadata) = path.metadata() else {
+            continue;
+        };
+        entries.push(FileSearchEntry {
+            name: path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            path: full_path.into(),
+            is_directory: true,
+            is_hidden: false,
+            icon_key: crate::file_previews::file_icon_key(&path, &metadata),
+            created_at: metadata.created().ok().and_then(system_time_millis),
+            modified_at: metadata.modified().ok().and_then(system_time_millis),
+        });
+    }
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn describe_search_directories(
+    webview: tauri::Webview,
+    paths: Vec<String>,
+) -> Result<Vec<FileSearchEntry>, String> {
+    if webview.label() != "main-content" {
+        return Err("Directory shortcuts are only available in the main workspace.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || describe_directories(paths))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = paths;
+        Err("Directory shortcuts require macOS.".into())
     }
 }
 
@@ -261,6 +434,24 @@ fn file_type_extensions(id: &str) -> Result<Option<HashSet<String>>, String> {
         return Err("This file type has no supported formats.".into());
     }
     Ok(Some(extensions))
+}
+
+fn selected_type_extensions(ids: &[String]) -> Result<Option<HashSet<String>>, String> {
+    if ids.len() > file_types().len() {
+        return Err("Choose supported file types.".into());
+    }
+    let mut extensions = HashSet::new();
+    for id in ids {
+        // Validate every selection, including when All file types is present.
+        if let Some(matches) = file_type_extensions(id)? {
+            extensions.extend(matches);
+        }
+    }
+    if ids.is_empty() || ids.iter().any(|id| id == "all") {
+        Ok(None)
+    } else {
+        Ok(Some(extensions))
+    }
 }
 
 #[derive(Default)]
@@ -402,6 +593,20 @@ fn scan_files(
     // Iterators keep memory bounded and inspect a directory before descending into it.
     let mut directories = vec![root];
     let query = options.query.trim().to_lowercase();
+    let wildcard = if query.contains('*') {
+        let pattern = query
+            .split('*')
+            .map(globset::escape)
+            .collect::<Vec<_>>()
+            .join("*");
+        Some(
+            globset::Glob::new(&pattern)
+                .map_err(|error| format!("Invalid search pattern: {error}"))?
+                .compile_matcher(),
+        )
+    } else {
+        None
+    };
     let mut last_update = Instant::now();
     let mut published_results = 0;
     while !directories.is_empty() {
@@ -459,7 +664,12 @@ fn scan_files(
         if !metadata.is_file() && !is_directory {
             continue;
         }
-        if !query.is_empty() && !name.to_lowercase().contains(&query) {
+        if !query.is_empty()
+            && !wildcard.as_ref().map_or_else(
+                || name.to_lowercase().contains(&query),
+                |pattern| pattern.is_match(name.to_lowercase()),
+            )
+        {
             continue;
         }
         if let Some(extensions) = &options.extensions {
@@ -486,6 +696,9 @@ fn scan_files(
             path: path.into(),
             is_directory,
             is_hidden,
+            icon_key: crate::file_previews::file_icon_key(std::path::Path::new(path), &metadata),
+            created_at: metadata.created().ok().and_then(system_time_millis),
+            modified_at: metadata.modified().ok().and_then(system_time_millis),
         });
     }
     Ok(sorted_snapshot(&result))
@@ -517,6 +730,7 @@ pub async fn search_files(
     date_before: Option<i64>,
     date_field: Option<String>,
     file_type: Option<String>,
+    file_types: Option<Vec<String>>,
     show_hidden: Option<bool>,
 ) -> Result<FileSearchResult, String> {
     if webview.label() != "main-content" {
@@ -528,7 +742,8 @@ pub async fn search_files(
     if request_id.is_empty() || request_id.len() > 128 {
         return Err("Invalid file search request.".into());
     }
-    let extensions = file_type_extensions(file_type.as_deref().unwrap_or("all"))?;
+    let selected_types = file_types.unwrap_or_else(|| file_type.into_iter().collect());
+    let extensions = selected_type_extensions(&selected_types)?;
     if query.trim().is_empty()
         && date_after.is_none()
         && date_before.is_none()
@@ -553,7 +768,7 @@ pub async fn search_files(
             show_hidden: show_hidden.unwrap_or(false),
             date_after,
             date_before,
-            date_field: date_field.unwrap_or_else(|| "modified".into()),
+            date_field: date_field.unwrap_or_else(|| "created".into()),
         };
         scan_files(options, &canceled, |result| {
             on_update.send(result.clone()).is_ok()
@@ -610,6 +825,49 @@ mod tests {
     }
 
     #[test]
+    fn file_actions_require_an_existing_absolute_file() {
+        let fixture = Fixture::new();
+        assert!(validate_search_file_path("relative.txt").is_err());
+        assert!(validate_search_file_path(fixture.0.to_str().unwrap()).is_err());
+        assert!(
+            validate_search_file_path(fixture.0.join("missing.txt").to_str().unwrap()).is_err()
+        );
+        for name in [
+            "image with spaces.png",
+            "document.pdf",
+            "movie with spaces.MOV",
+            "notes.txt",
+            "$(literal); 'quoted'.txt",
+        ] {
+            let path = fixture.file(name);
+            assert_eq!(
+                validate_search_file_path(path.to_str().unwrap()).unwrap(),
+                path
+            );
+        }
+    }
+
+    #[test]
+    fn directory_shortcuts_validate_without_reading_contents_and_skip_invalid_paths() {
+        let fixture = Fixture::new();
+        fixture.file("Résumé & Photos/item.txt");
+        let folder = fixture.0.join("Résumé & Photos");
+        let result = describe_directories(vec![
+            folder.to_string_lossy().into_owned(),
+            folder.to_string_lossy().into_owned(),
+            folder.join("item.txt").to_string_lossy().into_owned(),
+            fixture.0.join("missing").to_string_lossy().into_owned(),
+            "relative".into(),
+        ])
+        .unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "Résumé & Photos");
+        assert!(result[0].is_directory);
+        assert!(!result[0].icon_key.is_empty());
+        assert!(describe_directories(vec!["/".into(); 129]).is_err());
+    }
+
+    #[test]
     fn images_include_jpeg_png_svg_and_photoshop_without_any_index_or_mime_metadata() {
         let fixture = Fixture::new();
         for name in [
@@ -629,6 +887,38 @@ mod tests {
         assert!(result.results.iter().all(|entry| !entry.is_directory));
         assert_eq!(search(fixture.options("jpeg")).results.len(), 2);
         assert_eq!(search(fixture.options("png")).results[0].name, "image.PNG");
+    }
+
+    #[test]
+    fn multiple_types_match_the_union_and_adobe_excludes_pdf() {
+        let fixture = Fixture::new();
+        for name in [
+            "design.psd",
+            "vector.ai",
+            "layout.indd",
+            "document.pdf",
+            "photo.png",
+            "notes.txt",
+        ] {
+            fixture.file(name);
+        }
+        assert_eq!(search(fixture.options("adobe")).results.len(), 3);
+        assert!(!file_type_extensions("adobe")
+            .unwrap()
+            .unwrap()
+            .contains("pdf"));
+        let mut options = fixture.options("all");
+        options.extensions = selected_type_extensions(&["adobe".into(), "pdf".into()]).unwrap();
+        assert_eq!(search(options).results.len(), 4);
+        let mut options = fixture.options("all");
+        options.extensions =
+            selected_type_extensions(&["images".into(), "photoshop".into()]).unwrap();
+        assert_eq!(search(options).results.len(), 2); // overlapping formats produce one result
+        assert!(selected_type_extensions(&[]).unwrap().is_none());
+        assert!(selected_type_extensions(&["all".into(), "pdf".into()])
+            .unwrap()
+            .is_none());
+        assert!(selected_type_extensions(&["pdf".into(), "invalid".into()]).is_err());
     }
 
     #[test]
@@ -718,8 +1008,38 @@ mod tests {
         fixture.file("Résumé *?\"' $file.TXT");
         fixture.file("other.txt");
         let mut options = fixture.options("all");
-        options.query = "RÉSUMÉ *?\"' $FILE".into();
+        options.query = "RÉSUMÉ".into();
         assert_eq!(search(options).results.len(), 1);
+    }
+
+    #[test]
+    fn wildcards_match_whole_names_and_other_pattern_characters_stay_literal() {
+        let fixture = Fixture::new();
+        fixture.file("Résumé [1]?.PNG");
+        fixture.file("logo-final.png");
+        fixture.file("logo-final.png.txt");
+        fixture.file("other.jpg");
+        let mut options = fixture.options("all");
+        for (query, count) in [
+            ("*.png", 2),
+            ("logo*.png", 1),
+            ("*umé [1]?.png", 1),
+            ("*", 4),
+            ("*.jpg", 1),
+            ("*.gif", 0),
+            ("logo", 2),
+            ("[1]?", 1),
+        ] {
+            let mut matching = fixture.options("all");
+            matching.query = query.into();
+            assert_eq!(search(matching).results.len(), count, "{query}");
+        }
+        options.query = "logo-final.png".into();
+        let entry = &search(options).results[0];
+        assert!(entry.modified_at.is_some());
+        #[cfg(target_os = "macos")]
+        assert!(entry.created_at.is_some());
+        assert!(!entry.icon_key.is_empty());
     }
 
     #[test]
