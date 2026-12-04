@@ -4,9 +4,21 @@ import { addDays, formatLocalDate, localDayBounds, parseLocalDate } from "./acti
 export const FILE_SEARCH_REQUIRED_MESSAGE = "File Search requires the macOS desktop app.";
 export const DEFAULT_FILE_SEARCH_EXCLUSIONS = ["vendor", "node_modules"];
 export const FILE_SEARCH_EXCLUSIONS_KEY = "dcf-file-search-exclusions-v1";
+export const FILE_SEARCH_ENABLED_KEY = "dcf-file-search-enabled-v1";
 export const FILE_SEARCH_START_DIRECTORY_KEY = "dcf-file-search-start-directory-v1";
 export const FILE_SEARCH_SETTINGS_CHANGED_EVENT = "file-search-settings-changed";
 export const DEFAULT_FILE_SEARCH_START_DIRECTORY = "~/Documents";
+
+export function readFileSearchEnabled(storage = globalThis.localStorage) {
+  try { return storage?.getItem(FILE_SEARCH_ENABLED_KEY) !== "false"; }
+  catch { return true; }
+}
+
+export function saveFileSearchEnabled(enabled, storage = globalThis.localStorage) {
+  const value = enabled !== false;
+  storage.setItem(FILE_SEARCH_ENABLED_KEY, String(value));
+  return value;
+}
 
 export function normalizeFileSearchStartingDirectory(value) {
   const path = String(value || "").trim();

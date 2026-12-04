@@ -131,6 +131,8 @@ export function SettingsDialog({
   directories,
   browserSettings,
   commandSettings,
+  fileSearchEnabled,
+  onFileSearchEnabledChange,
   activitySettings,
   onSaveActivitySettings,
   aiSessionSettings,
@@ -456,7 +458,7 @@ export function SettingsDialog({
               />
             )}
 
-            {activeTab === "file-search" && <FileSearchSettings />}
+            {activeTab === "file-search" && <FileSearchSettings enabled={fileSearchEnabled} onEnabledChange={onFileSearchEnabledChange} />}
 
             {activeTab === "directories" && (
               <DirectoriesTab

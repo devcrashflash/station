@@ -12,6 +12,7 @@ export function ProjectRail({
   isAgentsSelected,
   isFileSearchSelected,
   onShowFileSearch,
+  showFileSearch = true,
   hasWaitingAiSession,
   onSelectProject,
   onShowProjectSwitcher,
@@ -111,7 +112,7 @@ export function ProjectRail({
         </div>
       </div>
 
-      <Button
+      {showFileSearch && <Button
         className={cn("mt-4 shrink-0", isFileSearchSelected && "bg-sidebar-accent")}
         size="icon"
         variant="ghost"
@@ -122,7 +123,7 @@ export function ProjectRail({
         onClick={onShowFileSearch}
       >
         <FileSearch />
-      </Button>
+      </Button>}
 
       {showAiAgents && <Button
         className={cn("relative mt-2 shrink-0", isAgentsSelected && "bg-sidebar-accent")}

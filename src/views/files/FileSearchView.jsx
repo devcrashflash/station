@@ -22,7 +22,9 @@ import {
 } from "@/lib/fileSearch";
 
 // Owned by App so navigation, query, preferences, and results survive page changes.
-export function useFileSearch(active) {
+export function useFileSearch(active, enabled = true) {
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const supported = supportsFileSearch();
   const [query, setQuery] = useState("");
   const [recursive, setRecursive] = useState(true);
@@ -42,6 +44,7 @@ export function useFileSearch(active) {
     controller.current = createFileSearchController((query, options, onProgress, signal) => api.searchFiles({ query, ...options }, { onProgress, signal }), setState);
   }
   const runSearch = useCallback(() => {
+    if (!enabledRef.current) return;
     const { query, ...options } = config.current;
     if (!options.directory) return;
     try {
@@ -55,6 +58,7 @@ export function useFileSearch(active) {
     }
   }, []);
   const navigate = useCallback(async (path) => {
+    if (!enabledRef.current) return;
     const run = ++directoryRun.current;
     controller.current.setQuery("");
     setDirectoryLoading(true);
@@ -80,8 +84,15 @@ export function useFileSearch(active) {
     return () => window.removeEventListener(FILE_SEARCH_SETTINGS_CHANGED_EVENT, onSettingsChange);
   }, [navigate]);
   useEffect(() => {
-    if (active && supported && !directory && !directoryError && !directoryLoading) void navigate();
-  }, [active, supported, directory, directoryError, directoryLoading, navigate]);
+    if (active && enabled && supported && !directory && !directoryError && !directoryLoading) void navigate();
+  }, [active, enabled, supported, directory, directoryError, directoryLoading, navigate]);
+  useEffect(() => {
+    if (!enabled) {
+      directoryRun.current += 1;
+      controller.current.stop();
+      setDirectoryLoading(false);
+    }
+  }, [enabled]);
   useEffect(() => () => {
     controller.current.dispose();
     directoryRun.current += 1;

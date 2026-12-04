@@ -1,3 +1,4 @@
+import { readFileSearchEnabled, saveFileSearchEnabled } from "@/lib/fileSearch";
 import { useDetectedAiSources } from "@/features/ai-sessions/useDetectedAiSources";
 import { availableAiPromptSources } from "@/lib/aiSessions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -174,6 +175,7 @@ function App() {
     detectedBrowserBundleId: null,
     browserBundleId: null,
   });
+  const [fileSearchEnabled, setFileSearchEnabled] = useState(readFileSearchEnabled);
   const [activitySettings, setActivitySettings] = useState({ enabled: true });
   const [commandSettings, setCommandSettings] = useState({
     reviewEnabled: true,
@@ -237,7 +239,10 @@ function App() {
   const showActivity = utilityPage === "activity";
   const showAiAgents = utilityPage === "agents";
   const showFileSearch = utilityPage === "file-search";
-  const fileSearch = useFileSearch(showFileSearch);
+  const fileSearch = useFileSearch(showFileSearch, fileSearchEnabled);
+  useEffect(() => {
+    if (showFileSearch && !fileSearchEnabled) navigateToLocation(inboxLocation());
+  }, [showFileSearch, fileSearchEnabled]);
   const [activityDate, setActivityDate] = useState(() => formatLocalDate());
   const [notice, setNotice] = useState("");
   const [noticeKey, setNoticeKey] = useState(0);
@@ -1009,7 +1014,8 @@ function App() {
       title={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
       breadcrumbPage={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
       isFileSearchSelected={showFileSearch}
-      onShowFileSearch={() => navigateToLocation(fileSearchLocation())}
+      showFileSearch={fileSearchEnabled}
+      onShowFileSearch={() => { if (fileSearchEnabled) navigateToLocation(fileSearchLocation()); }}
       isActivitySelected={showActivity}
       isAgentsSelected={showAiAgents}
       hasWaitingAiSession={aiSessionMonitor.hasWaitingAiSession}
@@ -1403,6 +1409,8 @@ function App() {
           detectedAiSources={detectedAiSources}
           browserSettings={browserSettings}
           commandSettings={commandSettings}
+          fileSearchEnabled={fileSearchEnabled}
+          onFileSearchEnabledChange={(enabled) => setFileSearchEnabled(saveFileSearchEnabled(enabled))}
           activitySettings={activitySettings}
           onSaveActivitySettings={async (payload) => {
             const next = await api.saveActivitySettings(payload);

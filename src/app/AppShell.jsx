@@ -22,6 +22,7 @@ export function AppShell({
   isAgentsSelected,
   isFileSearchSelected,
   onShowFileSearch,
+  showFileSearch = true,
   hasWaitingAiSession,
   notice,
   noticeKey,
@@ -66,6 +67,7 @@ export function AppShell({
           isActivitySelected={isActivitySelected}
           isAgentsSelected={isAgentsSelected}
           isFileSearchSelected={isFileSearchSelected}
+          showFileSearch={showFileSearch}
           onShowFileSearch={onShowFileSearch}
           hasWaitingAiSession={hasWaitingAiSession}
           onSelectProject={onSelectProject}
