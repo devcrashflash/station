@@ -60,8 +60,8 @@ export function registerTerminalCopyHandler(terminal, writeText) {
     event.stopImmediatePropagation();
     void writeText(text);
   };
-  element.addEventListener("copy", onCopy, true);
-  return { dispose: () => element.removeEventListener("copy", onCopy, true) };
+  element.addEventListener("copy", onCopy, { capture: true });
+  return { dispose: () => element.removeEventListener("copy", onCopy, { capture: true }) };
 }
 
 export function decodeOsc52Clipboard(data) {
