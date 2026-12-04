@@ -566,11 +566,18 @@ fn create_quick_capture_window(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         "quick-capture",
         WebviewUrl::App("index.html?quick-capture=1".into()),
-    )
+    );
+    #[cfg(target_os = "macos")]
+    let builder = if let Some(identifier) = clean_dev_data_store_identifier(app.config()) {
+        builder.data_store_identifier(identifier)
+    } else {
+        builder
+    };
+    builder
     .title("Quick Capture")
     .inner_size(640.0, 228.0)
     .visible(false)
@@ -1484,7 +1491,7 @@ struct ProviderResourceMetadata {
 fn prepare_app_database(app_dir: &Path) -> std::io::Result<PathBuf> {
     fs::create_dir_all(app_dir)?;
     let database_path = app_dir.join(APP_DATABASE_FILENAME);
-    if database_path.exists() {
+    if database_path.exists() || is_clean_dev_profile(app_dir) {
         return Ok(database_path);
     }
 
@@ -1510,6 +1517,25 @@ fn prepare_app_database(app_dir: &Path) -> std::io::Result<PathBuf> {
     }
 
     Ok(database_path)
+}
+
+fn is_clean_dev_profile(app_dir: &Path) -> bool {
+    cfg!(debug_assertions)
+        && app_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("com.devcrashflash.station.dev.clean."))
+}
+
+#[cfg(target_os = "macos")]
+fn clean_dev_data_store_identifier(config: &tauri::Config) -> Option<[u8; 16]> {
+    use sha2::{Digest, Sha256};
+    if !is_clean_dev_profile(Path::new(&config.identifier)) {
+        return None;
+    }
+    // All surfaces share the same store, including after a Rust restart.
+    let digest = Sha256::digest(config.identifier.as_bytes());
+    Some(digest[..16].try_into().expect("16-byte data store identifier"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1559,6 +1585,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if clean_dev_data_store_identifier(app.config()).is_some()
+                && !objc2::available!(macos = 14.0)
+            {
+                return Err(std::io::Error::other(
+                    "dev:clean requires macOS 14 or newer to isolate webview storage.",
+                ).into());
+            }
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
@@ -11796,6 +11830,44 @@ mod tests {
         assert_eq!(database_path, app_dir.join(APP_DATABASE_FILENAME));
         assert!(!database_path.exists());
         let _ = fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn clean_dev_database_skips_legacy_import_and_keeps_session_data() {
+        let data_root = temp_test_path("station_clean_database");
+        let app_dir = data_root.join("com.devcrashflash.station.dev.clean.test");
+        let legacy_dir = data_root.join(LEGACY_APP_IDENTIFIER);
+        fs::create_dir_all(&legacy_dir).expect("create legacy app directory");
+        let legacy_path = legacy_dir.join(LEGACY_DATABASE_FILENAME);
+        fs::write(&legacy_path, b"legacy database").expect("write legacy database");
+
+        let database_path = prepare_app_database(&app_dir).expect("prepare clean database");
+        assert_eq!(database_path.exists(), !cfg!(debug_assertions));
+        fs::write(&database_path, b"session data").expect("write session data");
+        let reopened_path = prepare_app_database(&app_dir).expect("reopen clean database");
+        assert_eq!(fs::read(reopened_path).unwrap(), b"session data");
+        assert_eq!(fs::read(legacy_path).unwrap(), b"legacy database");
+        assert!(!is_clean_dev_profile(&data_root.join("com.devcrashflash.station.dev")));
+        assert!(!is_clean_dev_profile(&data_root.join("com.devcrashflash.station")));
+        let _ = fs::remove_dir_all(data_root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clean_dev_webview_store_is_stable_and_isolated() {
+        let mut config = tauri::Config::default();
+        config.identifier = "com.devcrashflash.station.dev.clean.first".into();
+        let first = clean_dev_data_store_identifier(&config);
+        assert_eq!(first.is_some(), cfg!(debug_assertions));
+        assert_eq!(first, clean_dev_data_store_identifier(&config));
+        config.identifier = "com.devcrashflash.station.dev.clean.second".into();
+        if cfg!(debug_assertions) {
+            assert_ne!(first, clean_dev_data_store_identifier(&config));
+        }
+        config.identifier = "com.devcrashflash.station.dev".into();
+        assert_eq!(clean_dev_data_store_identifier(&config), None);
+        config.identifier = "com.devcrashflash.station".into();
+        assert_eq!(clean_dev_data_store_identifier(&config), None);
     }
 
     #[test]

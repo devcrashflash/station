@@ -9,7 +9,7 @@
     "build": "vite build",
     "capture:readme": "node scripts/capture-readme.mjs",
     "preview": "vite preview",
-    "test": "node --test src/lib/*.test.js",
+    "test": "node --test src/lib/*.test.js scripts/*.test.mjs",
     "release": "node scripts/release.mjs",
     "tauri": "node scripts/tauri.mjs"
   },

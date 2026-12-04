@@ -925,27 +925,34 @@ pub fn setup_workspace_window(
         .visible(false)
         .build()?;
     let size = content_size(&window).map_err(std::io::Error::other)?;
+    let profile_webview = |builder: tauri::webview::WebviewBuilder<tauri::Wry>| {
+        #[cfg(target_os = "macos")]
+        if let Some(identifier) = crate::clean_dev_data_store_identifier(app.config()) {
+            return builder.data_store_identifier(identifier);
+        }
+        builder
+    };
     window.add_child(
-        tauri::webview::WebviewBuilder::new(
+        profile_webview(tauri::webview::WebviewBuilder::new(
             MAIN_WEBVIEW_LABEL,
             WebviewUrl::App("index.html?surface=main".into()),
-        ),
+        )),
         LogicalPosition::new(0.0, 0.0),
         size,
     )?;
     window.add_child(
-        tauri::webview::WebviewBuilder::new(
+        profile_webview(tauri::webview::WebviewBuilder::new(
             TERMINAL_WEBVIEW_LABEL,
             WebviewUrl::App("index.html?surface=terminal".into()),
-        ),
+        )),
         LogicalPosition::new(0.0, 0.0),
         size,
     )?;
     window.add_child(
-        tauri::webview::WebviewBuilder::new(
+        profile_webview(tauri::webview::WebviewBuilder::new(
             TAB_BAR_WEBVIEW_LABEL,
             WebviewUrl::App("index.html?surface=tab-bar".into()),
-        ),
+        )),
         LogicalPosition::new(0.0, size.height),
         LogicalSize::new(size.width, TAB_BAR_HEIGHT),
     )?;

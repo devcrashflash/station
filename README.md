@@ -107,6 +107,14 @@ Code contributions require acceptance of the
 - Install dependencies with `pnpm install`.
 - Start the frontend with `pnpm dev`.
 - Start the desktop app with `pnpm tauri dev`.
+- Start with empty test data using `pnpm tauri dev:clean`. Each invocation uses a
+  new isolated profile, leaving normal development data intact. Test data survives
+  hot reloads and Rust restarts within that run. Normal first-launch defaults still
+  apply, and legacy data is not imported. This command requires a debug build
+  and, on macOS, macOS 14 or newer for isolated webview storage.
+  Isolated test profiles remain on disk; they are not automatically cleaned up.
+  Clean mode uses frontend port 1422 (normal dev uses 1420), so production,
+  normal dev, and one clean dev instance can run at the same time.
 
 ### README demo captures
 

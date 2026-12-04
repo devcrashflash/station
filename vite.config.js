@@ -5,6 +5,7 @@ import path from "path";
 import { readFileSync } from "node:fs";
 
 const host = process.env.TAURI_DEV_HOST;
+const devPort = Number(process.env.STATION_DEV_PORT || 1420);
 const packageVersion = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf8"),
 ).version;
@@ -27,14 +28,14 @@ export default defineConfig(async () => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1420,
+    port: devPort,
     strictPort: true,
     host: host || false,
     hmr: host
       ? {
           protocol: "ws",
           host,
-          port: 1421,
+          port: devPort + 1,
         }
       : undefined,
     watch: {
