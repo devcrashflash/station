@@ -74,7 +74,7 @@ export function useAiSessionMonitor({
   }, []);
 
   const refresh = useCallback(async ({ quiet = false } = {}) => {
-    if (!settingsReady) return null;
+    if (!settingsReady || !normalizedSettings.enabled) return null;
     const run = activeRun.current + 1;
     const requestedAt = Date.now();
     activeRun.current = run;
@@ -97,7 +97,7 @@ export function useAiSessionMonitor({
   }, [applyResult, normalizedSettings, onNotice, settingsReady]);
 
   useEffect(() => {
-    if (!settingsReady) return undefined;
+    if (!settingsReady || !normalizedSettings.enabled) return undefined;
     if (isDesktopApp()) return undefined;
     let disposed = false;
     let timeoutId = null;
@@ -184,6 +184,6 @@ export function useAiSessionMonitor({
     result,
     loading,
     refresh,
-    hasWaitingAiSession,
+    hasWaitingAiSession: normalizedSettings.enabled && hasWaitingAiSession,
   };
 }

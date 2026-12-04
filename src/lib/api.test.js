@@ -268,6 +268,7 @@ test("local fallback stores terminal settings and restores defaults", async () =
   };
 
   assert.deepEqual(await api.listTerminalSettings(), {
+    enabled: true,
     newTabDirectory: null,
     newPaneDirectory: null,
     inactivePaneOpacity: 0.65,
@@ -302,6 +303,7 @@ test("local fallback stores terminal settings and restores defaults", async () =
     horizontalSpacing: 1.2,
     scrollbackLines: 25000,
   }), {
+    enabled: true,
     newTabDirectory: "/projects/app",
     newPaneDirectory: "/projects/tests",
     inactivePaneOpacity: 0.5,
@@ -321,6 +323,7 @@ test("local fallback stores terminal settings and restores defaults", async () =
     profileDirectory: "~",
   });
   assert.deepEqual(await api.saveTerminalSettings({ newTabDirectory: "", newPaneDirectory: "", inactivePaneOpacity: 0.65, closeTerminalsOnAppExit: false, fontFamily: "", fontWeight: 1200, fontStyle: "invalid", fontSize: 13, lineHeight: 1, horizontalSpacing: 3, scrollbackLines: 200000 }), {
+    enabled: true,
     newTabDirectory: null,
     newPaneDirectory: null,
     inactivePaneOpacity: 0.65,
@@ -421,6 +424,7 @@ test("local fallback stores AI session source settings and fills missing default
   };
 
   assert.deepEqual(await api.listAiSessionSettings(), {
+    enabled: true,
     codexCli: true,
     codexDesktop: true,
     claudeCli: true,
@@ -435,6 +439,7 @@ test("local fallback stores AI session source settings and fills missing default
     refreshIntervalSeconds: 60,
     doneStateDurationSeconds: 21_600,
   }), {
+    enabled: true,
     codexCli: false,
     codexDesktop: true,
     claudeCli: true,
@@ -444,6 +449,7 @@ test("local fallback stores AI session source settings and fills missing default
     doneStateDurationSeconds: 21_600,
   });
   assert.deepEqual(await api.listAiSessionSettings(), {
+    enabled: true,
     codexCli: false,
     codexDesktop: true,
     claudeCli: true,
@@ -1709,4 +1715,22 @@ test("local fallback creates task relations and rejects duplicates/self-relation
       }),
     /itself/,
   );
+});
+
+test("feature toggles persist independently and preserve terminal configuration", async () => {
+  let stored = "";
+  global.localStorage = { getItem: () => stored, setItem: (_key, value) => { stored = value; } };
+  const terminal = await api.listTerminalSettings();
+  await api.saveTerminalSettings({ ...terminal, enabled: false });
+  assert.equal((await api.listTerminalSettings()).enabled, false);
+  await api.saveTerminalSettings({ ...terminal, enabled: true });
+  assert.deepEqual(await api.listTerminalSettings(), terminal);
+  await api.saveAiSessionSettings({ enabled: false, codexCli: false });
+  assert.equal((await api.listAiSessionSettings()).enabled, false);
+  assert.equal((await api.listCommandSettings()).reviewEnabled, true);
+  assert.deepEqual(await api.detectAiSources(), []);
+  assert.deepEqual(await api.listActivitySettings(), { enabled: true });
+  await api.saveActivitySettings({ enabled: false });
+  assert.deepEqual(await api.listActivitySettings(), { enabled: false });
+  assert.equal((await api.listAiSessionSettings()).codexCli, false);
 });

@@ -32,7 +32,9 @@ export function AppShell({
   onShowProject,
   onAddProject,
   onShowActivity,
+  showActivity = true,
   onShowAgents,
+  showAiAgents = true,
   onShowSettings,
   onShowSmartInbox,
   children,
@@ -70,7 +72,9 @@ export function AppShell({
           onShowProjectSwitcher={onShowProjectSwitcher}
           onShowInbox={onShowInbox}
           onAddProject={onAddProject}
+          showActivity={showActivity}
           onShowActivity={onShowActivity}
+          showAiAgents={showAiAgents}
           onShowAgents={onShowAgents}
           onShowSettings={onShowSettings}
         />

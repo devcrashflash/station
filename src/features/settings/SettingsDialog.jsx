@@ -1,6 +1,6 @@
 import { defaultQuickstartRules, validateQuickstartRules } from "@/lib/terminalQuickstart";
 import { useEffect, useRef, useState } from "react";
-import { AtSign, Bot, CalendarDays, ChevronDown, FolderOpen, GitMerge, GitPullRequest, Keyboard, LoaderCircle, Monitor, Palette, Pencil, PlugZap, RefreshCw, RotateCcw, Signpost, SquareKanban, SquareTerminal, Trash2, UserRound } from "lucide-react";
+import { Activity, AtSign, Bot, CalendarDays, ChevronDown, FolderOpen, GitMerge, GitPullRequest, Keyboard, LoaderCircle, Monitor, Palette, Pencil, PlugZap, RefreshCw, RotateCcw, Signpost, SquareKanban, SquareTerminal, Trash2, UserRound } from "lucide-react";
 
 import { EmptyState } from "@/components/common/EmptyState";
 import { Modal } from "@/components/common/Modal";
@@ -19,11 +19,10 @@ import {
   AI_SESSION_MIN_DONE_DURATION_SECONDS,
   AI_SESSION_REFRESH_INTERVALS,
   AI_SESSION_SOURCE_OPTIONS,
+  availableAiPromptSources,
   aiSessionSourceOption,
   aiSessionProviderLabel,
-  enabledAiSessionSourceOptions,
   normalizeAiSessionSettings,
-  preferredAiSessionSource,
 } from "@/lib/aiSessions";
 import { formatLastAutomaticUpdateCheck } from "@/lib/appUpdater";
 import { calendarWarnings } from "@/lib/calendar";
@@ -106,10 +105,12 @@ const TRELLO_BASE_URL = "https://api.trello.com";
 const settingsSections = [
   { id: "accounts", label: "Accounts", description: "Connected services", icon: UserRound },
   { id: "commands", label: "Commands", description: "AI Prompts & CLI Commands", icon: Signpost },
+  { id: "review", label: "Review", description: "Pull and merge request reviews", icon: GitPullRequest },
   { id: "ai-sessions", label: "AI Sessions", description: "Runners and refresh rate", icon: Bot },
   { id: "directories", label: "Directories", description: "Local source folders", icon: FolderOpen },
   { id: "file-search", label: "File Search", description: "Starting directory", icon: FolderOpen },
   { id: "quick-capture", label: "Quick Capture", description: "Global capture overlay", icon: Keyboard },
+  { id: "activity", label: "Activity", description: "Activity navigation", icon: Activity },
   { id: "appearance", label: "Appearance", description: "Color theme", icon: Palette },
   { id: "terminal", label: "Terminal", description: "Typography and behavior", icon: SquareTerminal },
   { id: "browser", label: "Browser", description: "New tab behavior", icon: Monitor },
@@ -130,7 +131,10 @@ export function SettingsDialog({
   directories,
   browserSettings,
   commandSettings,
+  activitySettings,
+  onSaveActivitySettings,
   aiSessionSettings,
+  detectedAiSources = [],
   terminalSettings,
   terminalFonts = [],
   terminalShellIntegration,
@@ -184,8 +188,12 @@ export function SettingsDialog({
   const [directoryNotice, setDirectoryNotice] = useState("");
   const [browserBundleId, setBrowserBundleId] = useState(browserSettings?.browserBundleId || "");
   const [browserNotice, setBrowserNotice] = useState("");
-  const activeSectionLabel = settingsSections.find((section) => section.id === activeTab)?.label || settingsSections[0].label;
-  const enabledAiPromptSources = enabledAiSessionSourceOptions(aiSessionSettings);
+  const visibleSections = settingsSections.filter((section) => detectedAiSources.length > 0 || !["commands", "ai-sessions"].includes(section.id));
+  useEffect(() => {
+    if (!visibleSections.some((section) => section.id === activeTab)) setActiveTab("accounts");
+  }, [activeTab, detectedAiSources.length]);
+  const activeSectionLabel = visibleSections.find((section) => section.id === activeTab)?.label || settingsSections[0].label;
+  const enabledAiPromptSources = availableAiPromptSources(detectedAiSources, aiSessionSettings, terminalSettings?.enabled !== false);
   const selectedAiPromptSourceEnabled = enabledAiPromptSources.some((source) => (
     source.provider === aiPromptAgentType && source.origin === aiPromptAgentOrigin
   ));
@@ -215,11 +223,7 @@ export function SettingsDialog({
   }
 
   function editAiPrompt(prompt) {
-    const source = preferredAiSessionSource(
-      aiSessionSettings,
-      prompt.agentType,
-      prompt.agentOrigin || "desktop",
-    );
+    const source = enabledAiPromptSources.find((option) => option.provider === prompt.agentType && option.origin === (prompt.agentOrigin || "desktop")) || enabledAiPromptSources[0];
     setAiPromptAgentType(source?.provider || "");
     setAiPromptAgentOrigin(source?.origin || "");
     setAiPromptName(prompt.name);
@@ -256,7 +260,7 @@ export function SettingsDialog({
       <div className="grid min-h-0 grid-cols-[4.75rem_minmax(0,1fr)] sm:grid-cols-[220px_minmax(0,1fr)]">
         <nav className="min-h-0 overflow-y-auto border-r bg-muted/30 p-2 sm:p-3" aria-label="Settings sections">
           <div className="grid gap-1">
-            {settingsSections.map((section) => (
+            {visibleSections.map((section) => (
               <SettingsMenuButton
                 key={section.id}
                 section={section}
@@ -434,12 +438,15 @@ export function SettingsDialog({
                     )}
                   </div>
                 </FieldSet>
-
-                <CommandInternalsSettings
-                  settings={commandSettings}
-                  onSave={onSaveCommandSettings}
-                />
               </div>
+            )}
+
+            {activeTab === "activity" && (
+              <ActivitySettingsTab settings={activitySettings} onSave={onSaveActivitySettings} />
+            )}
+
+            {activeTab === "review" && (
+              <ReviewSettings settings={commandSettings} onSave={onSaveCommandSettings} />
             )}
 
             {activeTab === "ai-sessions" && (
@@ -549,6 +556,7 @@ export function SettingsDialog({
 }
 
 function UpdatesTab({ updater }) {
+  const [preferenceError, setPreferenceError] = useState("");
   const checking = updater?.phase === "checking";
   const installing = ["installing", "restarting"].includes(updater?.phase);
   const restartRequired = updater?.phase === "restart-required";
@@ -557,6 +565,23 @@ function UpdatesTab({ updater }) {
   return (
     <FieldSet className="gap-4 rounded-lg border p-4">
       <FieldLegend className="mb-0 px-1">Application updates</FieldLegend>
+      <label className="flex items-start gap-3">
+        <Checkbox
+          checked={updater?.automaticUpdatesEnabled !== false}
+          disabled={!updater?.supported}
+          aria-label="Enable automatic update checks"
+          onCheckedChange={(checked) => {
+            setPreferenceError("");
+            try { updater.setAutomaticUpdatesEnabled(checked === true); }
+            catch (error) { setPreferenceError(error?.message || String(error)); }
+          }}
+        />
+        <span className="grid gap-1">
+          <span className="text-sm font-medium">Enable automatic update checks</span>
+          <span className="text-xs text-muted-foreground">Check at startup, every six hours, and when catching up after returning or reconnecting. You can always check manually.</span>
+        </span>
+      </label>
+      {preferenceError && <p role="alert" className="text-sm text-destructive">{preferenceError}</p>}
       <div className="grid gap-1 rounded-md border bg-muted/20 p-3">
         <p className="text-sm font-medium">Installed version</p>
         <p className="font-mono text-sm text-muted-foreground">
@@ -607,13 +632,42 @@ function UpdatesTab({ updater }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Station checks for signed updates when it starts and every six hours while it is running, and catches up on overdue checks when you return to the app or reconnect. Installation requires choosing Install &amp; Restart.
+        {updater?.automaticUpdatesEnabled !== false
+          ? "Automatic checks are enabled. "
+          : "Automatic checks are disabled. Use Check for updates to check manually. "}
+        Installation requires choosing Install &amp; Restart.
       </p>
     </FieldSet>
   );
 }
 
-function CommandInternalsSettings({ settings, onSave }) {
+function ActivitySettingsTab({ settings, onSave }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function toggle(enabled) {
+    setSaving(true);
+    setError("");
+    try { await onSave({ enabled }); }
+    catch (error) { setError(error?.message || String(error)); }
+    finally { setSaving(false); }
+  }
+  return (
+    <FieldSet className="gap-4 rounded-lg border p-4">
+      <FieldLegend className="mb-0 px-1">Activity</FieldLegend>
+      <label className="flex items-start gap-3">
+        <Checkbox checked={settings?.enabled !== false} disabled={saving}
+          aria-label="Enable Activity" onCheckedChange={(checked) => toggle(checked === true)} />
+        <span className="grid gap-1">
+          <span className="text-sm font-medium">Enable Activity</span>
+          <span className="text-xs text-muted-foreground">Show Activity in the navigation. Your existing activity history is preserved.</span>
+        </span>
+      </label>
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </FieldSet>
+  );
+}
+
+function ReviewSettings({ settings, onSave }) {
   const [reviewEnabled, setReviewEnabled] = useState(settings?.reviewEnabled !== false);
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -644,9 +698,9 @@ function CommandInternalsSettings({ settings, onSave }) {
 
   return (
     <FieldSet className="gap-4 rounded-lg border p-4">
-      <FieldLegend className="mb-0 px-1">Internals</FieldLegend>
+      <FieldLegend className="mb-0 px-1">Review</FieldLegend>
       <p className="text-xs text-muted-foreground">
-        Control built-in commands provided by Station.
+        Review GitHub pull requests and GitLab merge requests inside Station.
       </p>
 
       <label className={cn(
@@ -716,156 +770,182 @@ function AiSessionSettingsTab({ settings, onSave }) {
     }
   }
 
+  async function toggleEnabled(enabled) {
+    setIsSaving(true);
+    setNotice("");
+    try {
+      const next = await onSave({ ...normalizeAiSessionSettings(settings), enabled });
+      setCandidate(normalizeAiSessionSettings(next));
+    } catch (error) {
+      setNotice(error?.message || String(error));
+    } finally { setIsSaving(false); }
+  }
+
   return (
     <div className="grid gap-5">
       <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Local AI Runners</FieldLegend>
-        <p className="text-xs text-muted-foreground">
-          Choose which locally discovered AI sessions appear in the AI Sessions view.
-          Older sessions without source information remain visible when either source for their provider is enabled.
-        </p>
+        <FieldLegend className="mb-0 px-1">AI Sessions</FieldLegend>
+        <label className="flex items-start gap-3">
+          <Checkbox checked={settings?.enabled !== false} disabled={isSaving}
+            aria-label="Enable AI Sessions" onCheckedChange={(checked) => toggleEnabled(checked === true)} />
+          <span className="grid gap-1">
+            <span className="text-sm font-medium">Enable AI Sessions</span>
+            <span className="text-xs text-muted-foreground">Show AI Agents in the sidebar and Quick Capture, and monitor session activity.</span>
+          </span>
+        </label>
+      </FieldSet>
+      {settings?.enabled !== false && (
+        <>
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Local AI Runners</FieldLegend>
+            <p className="text-xs text-muted-foreground">
+              Choose which locally discovered AI sessions appear in the AI Sessions view.
+              Older sessions without source information remain visible when either source for their provider is enabled.
+            </p>
 
-        <div className="grid gap-3">
-          {aiSessionSourceGroups.map(({ provider, options }) => (
-            <div key={provider} className="grid gap-3 rounded-lg border bg-muted/20 p-4">
-              <p className="text-sm font-medium">{aiSessionProviderLabel(provider)}</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {options.map((option) => (
-                  <label
-                    key={option.key}
-                    className={cn(
-                      "flex items-start gap-3 rounded-md border bg-background/60 p-3 transition-colors",
-                      isSaving
-                        ? "cursor-not-allowed opacity-60"
-                        : "cursor-pointer hover:bg-muted/35",
-                    )}
-                  >
-                    <Checkbox
-                      checked={candidate[option.key]}
-                      disabled={isSaving}
-                      aria-label={`${aiSessionProviderLabel(provider)} ${option.origin === "cli" ? "CLI" : "Desktop"}`}
-                      onCheckedChange={(checked) => setCandidate((current) => ({
-                        ...current,
-                        [option.key]: checked === true,
-                      }))}
-                    />
-                    <span className="grid gap-1">
-                      <span className="text-sm font-medium">
-                        {option.origin === "cli" ? "CLI" : "Desktop"}
-                      </span>
-                      <span className="text-xs text-muted-foreground">{option.description}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
+            <div className="grid gap-3">
+              {aiSessionSourceGroups.map(({ provider, options }) => (
+                <div key={provider} className="grid gap-3 rounded-lg border bg-muted/20 p-4">
+                  <p className="text-sm font-medium">{aiSessionProviderLabel(provider)}</p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {options.map((option) => (
+                      <label
+                        key={option.key}
+                        className={cn(
+                          "flex items-start gap-3 rounded-md border bg-background/60 p-3 transition-colors",
+                          isSaving
+                            ? "cursor-not-allowed opacity-60"
+                            : "cursor-pointer hover:bg-muted/35",
+                        )}
+                      >
+                        <Checkbox
+                          checked={candidate[option.key]}
+                          disabled={isSaving}
+                          aria-label={`${aiSessionProviderLabel(provider)} ${option.origin === "cli" ? "CLI" : "Desktop"}`}
+                          onCheckedChange={(checked) => setCandidate((current) => ({
+                            ...current,
+                            [option.key]: checked === true,
+                          }))}
+                        />
+                        <span className="grid gap-1">
+                          <span className="text-sm font-medium">
+                            {option.origin === "cli" ? "CLI" : "Desktop"}
+                          </span>
+                          <span className="text-xs text-muted-foreground">{option.description}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        <p className="text-xs text-muted-foreground">
-          You can disable every local runner to hide all locally discovered AI sessions.
-        </p>
-      </FieldSet>
+            <p className="text-xs text-muted-foreground">
+              You can disable every local runner to hide all locally discovered AI sessions.
+            </p>
+          </FieldSet>
 
-      <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Session states</FieldLegend>
-        <p className="text-xs text-muted-foreground">
-          Choose how long a completed AI task remains marked as Done before it becomes Idle.
-        </p>
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Session states</FieldLegend>
+            <p className="text-xs text-muted-foreground">
+              Choose how long a completed AI task remains marked as Done before it becomes Idle.
+            </p>
 
-        <Field>
-          <FieldLabel>Done duration</FieldLabel>
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px]">
-            <Input
-              type="number"
-              min={AI_SESSION_MIN_DONE_DURATION_SECONDS / (aiSessionDoneDurationUnits.find(({ value }) => value === doneDuration.unit)?.seconds || 60)}
-              max={AI_SESSION_MAX_DONE_DURATION_SECONDS / (aiSessionDoneDurationUnits.find(({ value }) => value === doneDuration.unit)?.seconds || 60)}
-              step="any"
-              value={doneDuration.value}
-              aria-label="Done duration value"
-              disabled={isSaving}
-              onChange={(event) => setDoneDuration((current) => ({
-                ...current,
-                value: event.target.value,
-              }))}
-            />
-            <SelectControl
-              value={doneDuration.unit}
-              onValueChange={(value) => setDoneDuration((current) => {
-                const currentUnit = aiSessionDoneDurationUnits.find((option) => option.value === current.unit);
-                const nextUnit = aiSessionDoneDurationUnits.find((option) => option.value === value);
-                const seconds = Number(current.value) * currentUnit.seconds;
-                return {
-                  value: Number.isFinite(seconds) ? String(seconds / nextUnit.seconds) : current.value,
-                  unit: value,
-                };
-              })}
-              options={aiSessionDoneDurationUnits}
-              triggerClassName="w-full"
-              disabled={isSaving}
-            />
+            <Field>
+              <FieldLabel>Done duration</FieldLabel>
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px]">
+                <Input
+                  type="number"
+                  min={AI_SESSION_MIN_DONE_DURATION_SECONDS / (aiSessionDoneDurationUnits.find(({ value }) => value === doneDuration.unit)?.seconds || 60)}
+                  max={AI_SESSION_MAX_DONE_DURATION_SECONDS / (aiSessionDoneDurationUnits.find(({ value }) => value === doneDuration.unit)?.seconds || 60)}
+                  step="any"
+                  value={doneDuration.value}
+                  aria-label="Done duration value"
+                  disabled={isSaving}
+                  onChange={(event) => setDoneDuration((current) => ({
+                    ...current,
+                    value: event.target.value,
+                  }))}
+                />
+                <SelectControl
+                  value={doneDuration.unit}
+                  onValueChange={(value) => setDoneDuration((current) => {
+                    const currentUnit = aiSessionDoneDurationUnits.find((option) => option.value === current.unit);
+                    const nextUnit = aiSessionDoneDurationUnits.find((option) => option.value === value);
+                    const seconds = Number(current.value) * currentUnit.seconds;
+                    return {
+                      value: Number.isFinite(seconds) ? String(seconds / nextUnit.seconds) : current.value,
+                      unit: value,
+                    };
+                  })}
+                  options={aiSessionDoneDurationUnits}
+                  triggerClassName="w-full"
+                  disabled={isSaving}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Enter any duration from 1 minute to 7 days. The default is 3 hours.
+              </p>
+            </Field>
+          </FieldSet>
+
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Refresh rate</FieldLegend>
+            <p className="text-xs text-muted-foreground">
+              Control how often Station checks AI runners for session updates.
+            </p>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>Foreground refresh</FieldLabel>
+                <SelectControl
+                  value={String(candidate.foregroundRefreshIntervalSeconds)}
+                  onValueChange={(value) => setCandidate((current) => ({
+                    ...current,
+                    foregroundRefreshIntervalSeconds: Number(value),
+                  }))}
+                  options={AI_SESSION_REFRESH_INTERVALS.map((option) => ({
+                    ...option,
+                    value: String(option.value),
+                  }))}
+                  triggerClassName="w-full"
+                  disabled={isSaving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Used while AI Agents is visible. Off continues at the background rate.
+                </p>
+              </Field>
+
+              <Field>
+                <FieldLabel>Background refresh</FieldLabel>
+                <SelectControl
+                  value={String(candidate.backgroundRefreshIntervalSeconds)}
+                  onValueChange={(value) => setCandidate((current) => ({
+                    ...current,
+                    backgroundRefreshIntervalSeconds: Number(value),
+                  }))}
+                  options={AI_SESSION_BACKGROUND_REFRESH_INTERVALS.map((option) => ({
+                    ...option,
+                    value: String(option.value),
+                  }))}
+                  triggerClassName="w-full"
+                  disabled={isSaving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Used whenever AI Agents is not foreground. Monitoring continues while AI Sessions is enabled.
+                </p>
+              </Field>
+            </div>
+          </FieldSet>
+
+          <div className="flex justify-end">
+            <Button type="button" disabled={isSaving} onClick={save}>
+              {isSaving && <LoaderCircle className="animate-spin" />}
+              Save
+            </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Enter any duration from 1 minute to 7 days. The default is 3 hours.
-          </p>
-        </Field>
-      </FieldSet>
-
-      <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Refresh rate</FieldLegend>
-        <p className="text-xs text-muted-foreground">
-          Control how often Station checks AI runners for session updates.
-        </p>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel>Foreground refresh</FieldLabel>
-            <SelectControl
-              value={String(candidate.foregroundRefreshIntervalSeconds)}
-              onValueChange={(value) => setCandidate((current) => ({
-                ...current,
-                foregroundRefreshIntervalSeconds: Number(value),
-              }))}
-              options={AI_SESSION_REFRESH_INTERVALS.map((option) => ({
-                ...option,
-                value: String(option.value),
-              }))}
-              triggerClassName="w-full"
-              disabled={isSaving}
-            />
-            <p className="text-xs text-muted-foreground">
-              Used while AI Agents is visible. Off continues at the background rate.
-            </p>
-          </Field>
-
-          <Field>
-            <FieldLabel>Background refresh</FieldLabel>
-            <SelectControl
-              value={String(candidate.backgroundRefreshIntervalSeconds)}
-              onValueChange={(value) => setCandidate((current) => ({
-                ...current,
-                backgroundRefreshIntervalSeconds: Number(value),
-              }))}
-              options={AI_SESSION_BACKGROUND_REFRESH_INTERVALS.map((option) => ({
-                ...option,
-                value: String(option.value),
-              }))}
-              triggerClassName="w-full"
-              disabled={isSaving}
-            />
-            <p className="text-xs text-muted-foreground">
-              Used whenever AI Agents is not foreground. Monitoring continues while Station runs.
-            </p>
-          </Field>
-        </div>
-      </FieldSet>
-
-      <div className="flex justify-end">
-        <Button type="button" disabled={isSaving} onClick={save}>
-          {isSaving && <LoaderCircle className="animate-spin" />}
-          Save
-        </Button>
-      </div>
+        </>
+      )}
       {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
     </div>
   );
@@ -1928,6 +2008,18 @@ function TerminalTab({
     }
   }
 
+  async function toggleEnabled(enabled) {
+    setIsSaving(true);
+    setNotice("");
+    try {
+      await onSave({ ...settings, enabled });
+    } catch (error) {
+      setNotice(error?.message || String(error));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function save() {
     setIsSaving(true);
     setNotice("");
@@ -1958,6 +2050,7 @@ function TerminalTab({
       }
       validateQuickstartRules(quickstartRules);
       await onSave({
+        enabled: settings?.enabled !== false,
         quickstartRules,
         newTabDirectory,
         newPaneDirectory,
@@ -2027,334 +2120,348 @@ function TerminalTab({
   return (
     <div className="grid gap-5">
       <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Typography</FieldLegend>
-        <p className="text-xs text-muted-foreground">Saved changes apply to all open terminal panes.</p>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field>
-            <FieldLabel>Font family</FieldLabel>
-            <SelectControl
-              value={selectedFont?.family || ""}
-              placeholder="Select a local font"
-              disabled={!fonts.length}
-              onValueChange={chooseFontFamily}
-              options={terminalFontOptions(fonts)}
-            />
-            <p className="text-xs text-muted-foreground">
-              {fonts.length ? "Installed monospaced fonts only." : "Local font discovery requires the desktop app."}
-            </p>
-          </Field>
-          <Field>
-            <FieldLabel>Font style</FieldLabel>
-            <SelectControl
-              value={selectedStyle?.id || ""}
-              placeholder="Select a style"
-              disabled={!selectedFont}
-              onValueChange={chooseFontStyle}
-              options={terminalFontStyleOptions(selectedFont)}
-            />
-            <p className="text-xs text-muted-foreground">Only styles installed for this family.</p>
-          </Field>
-          <Field>
-            <FieldLabel>Font size</FieldLabel>
-            <Input type="number" min="8" max="32" step="1" value={fontSize} onChange={(event) => setFontSize(event.target.value)} />
-            <p className="text-xs text-muted-foreground">8–32 pixels</p>
-          </Field>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel>Vertical spacing</FieldLabel>
-            <Input type="number" min="100" max="200" step="1" value={lineHeight} onChange={(event) => setLineHeight(event.target.value)} />
-            <p className="text-xs text-muted-foreground">100–200 percent</p>
-          </Field>
-          <Field>
-            <FieldLabel>Horizontal spacing</FieldLabel>
-            <Input type="number" min="100" max="200" step="1" value={horizontalSpacing} onChange={(event) => setHorizontalSpacing(event.target.value)} />
-            <p className="text-xs text-muted-foreground">100–200 percent</p>
-          </Field>
-        </div>
-      </FieldSet>
-
-      <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Start directories</FieldLegend>
-        <p className="text-xs text-muted-foreground">
-          These defaults apply when creating new terminal tabs and panes. Existing terminals keep their current directory.
-        </p>
-
-        <Field>
-          <FieldLabel>New tabs</FieldLabel>
-          <div className="flex gap-2">
-            <Input
-              value={newTabDirectory}
-              placeholder={settings?.profileDirectory || "~"}
-              onChange={(event) => setNewTabDirectory(event.target.value)}
-            />
-            <Button type="button" variant="outline" disabled={choosingFor !== null} onClick={() => choose(setNewTabDirectory, "tab")}>
-              {choosingFor === "tab" ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
-              Choose
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">Leave empty to start in the profile directory (~).</p>
-        </Field>
-
-        <Field>
-          <FieldLabel>New panes</FieldLabel>
-          <div className="flex gap-2">
-            <Input
-              value={newPaneDirectory}
-              placeholder="Current directory"
-              onChange={(event) => setNewPaneDirectory(event.target.value)}
-            />
-            <Button type="button" variant="outline" disabled={choosingFor !== null} onClick={() => choose(setNewPaneDirectory, "pane")}>
-              {choosingFor === "pane" ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
-              Choose
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">Leave empty to inherit the focused pane's current directory.</p>
-        </Field>
-      </FieldSet>
-
-      <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Terminal behavior</FieldLegend>
-        <p className="text-xs text-muted-foreground">
-          Control terminal history, focus treatment, clipboard behavior, and restored layouts.
-        </p>
-
-        <Field>
-          <FieldLabel>Scrollback lines</FieldLabel>
-          <Input
-            type="number"
-            min="0"
-            max="100000"
-            step="1000"
-            value={scrollbackLines}
-            onChange={(event) => setScrollbackLines(event.target.value)}
-          />
-          <p className="text-xs text-muted-foreground">0 disables history; maximum 100,000 lines.</p>
-        </Field>
-
-        <Field>
-          <div className="flex items-center justify-between gap-3">
-            <FieldLabel>Inactive pane opacity</FieldLabel>
-            <span className="text-xs tabular-nums text-muted-foreground">{Math.round(inactivePaneOpacity * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min="0.2"
-            max="0.95"
-            step="0.05"
-            value={inactivePaneOpacity}
-            className="w-full accent-primary"
-            onChange={(event) => setInactivePaneOpacity(Number(event.target.value))}
-          />
-          <p className="text-xs text-muted-foreground">Controls how strongly terminal panes without focus are dimmed.</p>
-        </Field>
-
-        <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
-          <Checkbox
-            checked={showProjectIcons}
-            onCheckedChange={(checked) => setShowProjectIcons(checked === true)}
-          />
-          <div>
-            <p className="text-sm font-medium">Show project icons in terminal tabs</p>
-            <p className="text-xs text-muted-foreground">
-              Prefer a favicon or app icon from assets, then the project’s colored initial.
-            </p>
-          </div>
-        </label>
-
-        <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
-          <Checkbox
-            checked={copyOnSelection}
-            onCheckedChange={(checked) => setCopyOnSelection(checked === true)}
-          />
-          <div>
-            <p className="text-sm font-medium">Copy selected text to clipboard</p>
-            <p className="text-xs text-muted-foreground">
-              Automatically copy completed terminal selections to the system clipboard.
-            </p>
-          </div>
-        </label>
-
-        <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
-          <Checkbox
-            checked={closeTerminalsOnAppExit}
-            onCheckedChange={(checked) => setCloseTerminalsOnAppExit(checked === true)}
-          />
-          <div>
-            <p className="text-sm font-medium">Close terminal tabs when quitting</p>
-            <p className="text-xs text-muted-foreground">
-              Discard saved terminal tabs and pane layouts so every app launch starts on Main with no terminals.
-            </p>
-          </div>
-        </label>
-
-        <div className="rounded-md border bg-muted/20 p-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="grid gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium">Shift+Enter multiline in shells</p>
-                <Badge variant={terminalShellIntegrationBadgeVariant(shellIntegration)}>
-                  {terminalShellIntegrationBadgeText(shellIntegration)}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {terminalShellIntegrationStatusText(shellIntegration)}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {terminalShellIntegrationDetailText(shellIntegration)}
-              </p>
-              {shellIntegration?.targetConfigPath && (
-                <p className="break-all text-xs text-muted-foreground">
-                  Managed file: {shellIntegration.targetConfigPath}
-                </p>
-              )}
-              {shellIntegration?.startupFilePath && (
-                <p className="break-all text-xs text-muted-foreground">
-                  Startup file: {shellIntegration.startupFilePath}
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isShellIntegrationBusy || !onRefreshShellIntegration}
-                onClick={refreshShellIntegration}
-              >
-                {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-                Refresh
-              </Button>
-              {shellIntegration?.installed ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isShellIntegrationBusy || !shellIntegration?.supported || !onUninstallShellIntegration}
-                  onClick={uninstallShellIntegration}
-                >
-                  {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
-                  Remove
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  disabled={isShellIntegrationBusy || !shellIntegration?.supported || !onInstallShellIntegration}
-                  onClick={installShellIntegration}
-                >
-                  {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <SquareTerminal />}
-                  Install
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      </FieldSet>
-
-      <details className="group rounded-lg border">
-        <summary className="flex cursor-pointer items-center justify-between gap-3 p-4 text-sm font-medium">
-          Quickstart
-          <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
-        </summary>
-        <div className="grid gap-3 border-t p-4">
-          <p className="text-xs text-muted-foreground">Offer commands when path conditions match a single pane’s current directory. Rules run only when you activate Quickstart. Order controls placement within each side.</p>
-          <p className="text-xs text-muted-foreground">
-            Relative paths check for existing files or directories. Absolute directory conditions must end in <code>/</code>: <code>/Projects/app/</code> matches that directory only, <code>/Projects/*/</code> matches immediate children, and <code>/Projects/**/</code> matches descendants at any depth. Both wildcard examples exclude <code>/Projects/</code> itself. Absolute file checks are not supported.
-          </p>
-          {quickstartRules.map((rule, index) => {
-            const update = (patch) => setQuickstartRules((current) => current.map((item) => item.id === rule.id ? { ...item, ...patch } : item));
-            const move = (offset) => setQuickstartRules((current) => {
-              const next = [...current];
-              [next[index], next[index + offset]] = [next[index + offset], next[index]];
-              return next;
-            });
-            return (
-              <div key={rule.id} className="grid gap-3 rounded-md border p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rule.enabled} onChange={(event) => update({ enabled: event.target.checked })} />Enabled</label>
-                  <Button type="button" size="sm" variant="outline" aria-label={`Move ${rule.name || "rule"} up`} disabled={index === 0} onClick={() => move(-1)}>↑</Button>
-                  <Button type="button" size="sm" variant="outline" aria-label={`Move ${rule.name || "rule"} down`} disabled={index === quickstartRules.length - 1} onClick={() => move(1)}>↓</Button>
-                  <Button type="button" size="sm" variant="outline" aria-label={`Delete ${rule.name || "rule"}`} onClick={() => setQuickstartRules((current) => current.filter((item) => item.id !== rule.id))}><Trash2 /></Button>
-                </div>
-                <Field><FieldLabel htmlFor={`quickstart-name-${rule.id}`}>Name</FieldLabel><Input id={`quickstart-name-${rule.id}`} value={rule.name} onChange={(event) => update({ name: event.target.value })} /></Field>
-                <Field><FieldLabel htmlFor={`quickstart-paths-${rule.id}`}>Path conditions (one per line)</FieldLabel><Textarea id={`quickstart-paths-${rule.id}`} rows={2} value={rule.paths.join("\n")} onChange={(event) => update({ paths: event.target.value.split("\n") })} /></Field>
-                <div className="flex flex-wrap gap-4">
-                  <label className="grid gap-1 text-sm">Match<select className="rounded-md border bg-background p-2" value={rule.matchMode} onChange={(event) => update({ matchMode: event.target.value })}><option value="any">Any condition matches</option><option value="all">All conditions match</option></select></label>
-                  <label className="grid gap-1 text-sm">Position<select className="rounded-md border bg-background p-2" value={rule.position} onChange={(event) => update({ position: event.target.value })}>{["left", "right", "top", "bottom"].map((position) => <option key={position} value={position}>{position}</option>)}</select></label>
-                </div>
-                <Field><FieldLabel htmlFor={`quickstart-command-${rule.id}`}>Command</FieldLabel><Textarea id={`quickstart-command-${rule.id}`} rows={2} value={rule.command} onChange={(event) => update({ command: event.target.value })} /></Field>
-              </div>
-            );
-          })}
-          {!quickstartRules.length && <p className="text-sm text-muted-foreground">No Quickstart rules configured.</p>}
-          <Button type="button" variant="outline" onClick={() => setQuickstartRules((current) => [...current, { id: crypto.randomUUID(), name: "", enabled: true, paths: [""], matchMode: "any", command: "", position: "right" }])}>Add rule</Button>
-        </div>
-      </details>
-
-      <details
-        className="group rounded-lg border"
-        onToggle={(event) => {
-          if (!event.currentTarget.open && recordingAction !== null) cancelShortcutRecording();
-        }}
-      >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-medium marker:hidden">
-          <span className="flex items-center gap-2">
-            <Keyboard className="size-4 text-muted-foreground" />
-            Terminal shortcuts
+        <FieldLegend className="mb-0 px-1">Terminal</FieldLegend>
+        <label className="flex items-start gap-3">
+          <Checkbox checked={settings?.enabled !== false} disabled={isSaving}
+            aria-label="Enable Terminal" onCheckedChange={(checked) => toggleEnabled(checked === true)} />
+          <span className="grid gap-1">
+            <span className="text-sm font-medium">Enable Terminal</span>
+            <span className="text-xs text-muted-foreground">Show built-in terminals and enable terminal shortcuts and CLI commands. Existing running processes continue when hidden.</span>
           </span>
-          <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
-        </summary>
-        <FieldSet className="grid gap-3 border-t p-4">
-          <FieldLegend className="sr-only">Terminal shortcuts</FieldLegend>
-          <p className="text-xs text-muted-foreground">
-            Cmd/Ctrl+T, Cmd/Ctrl+W, and Cmd/Ctrl+0–9 remain fixed.
-          </p>
-          <div className="grid gap-2">
-            {TERMINAL_SHORTCUT_ACTIONS.map((action) => (
-              <div key={action.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/20 p-3">
-                <span className="text-sm">{action.label}</span>
-                <div className="flex items-center gap-2">
-                  <Kbd className="h-7 px-2 text-sm">{formatShortcut(shortcuts[action.id])}</Kbd>
-                  {recordingAction === action.id && (
-                    <span className="text-xs text-muted-foreground">Press shortcut…</span>
+        </label>
+      </FieldSet>
+      {settings?.enabled !== false && (
+        <>
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Typography</FieldLegend>
+            <p className="text-xs text-muted-foreground">Saved changes apply to all open terminal panes.</p>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field>
+                <FieldLabel>Font family</FieldLabel>
+                <SelectControl
+                  value={selectedFont?.family || ""}
+                  placeholder="Select a local font"
+                  disabled={!fonts.length}
+                  onValueChange={chooseFontFamily}
+                  options={terminalFontOptions(fonts)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {fonts.length ? "Installed monospaced fonts only." : "Local font discovery requires the desktop app."}
+                </p>
+              </Field>
+              <Field>
+                <FieldLabel>Font style</FieldLabel>
+                <SelectControl
+                  value={selectedStyle?.id || ""}
+                  placeholder="Select a style"
+                  disabled={!selectedFont}
+                  onValueChange={chooseFontStyle}
+                  options={terminalFontStyleOptions(selectedFont)}
+                />
+                <p className="text-xs text-muted-foreground">Only styles installed for this family.</p>
+              </Field>
+              <Field>
+                <FieldLabel>Font size</FieldLabel>
+                <Input type="number" min="8" max="32" step="1" value={fontSize} onChange={(event) => setFontSize(event.target.value)} />
+                <p className="text-xs text-muted-foreground">8–32 pixels</p>
+              </Field>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>Vertical spacing</FieldLabel>
+                <Input type="number" min="100" max="200" step="1" value={lineHeight} onChange={(event) => setLineHeight(event.target.value)} />
+                <p className="text-xs text-muted-foreground">100–200 percent</p>
+              </Field>
+              <Field>
+                <FieldLabel>Horizontal spacing</FieldLabel>
+                <Input type="number" min="100" max="200" step="1" value={horizontalSpacing} onChange={(event) => setHorizontalSpacing(event.target.value)} />
+                <p className="text-xs text-muted-foreground">100–200 percent</p>
+              </Field>
+            </div>
+          </FieldSet>
+
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Start directories</FieldLegend>
+            <p className="text-xs text-muted-foreground">
+              These defaults apply when creating new terminal tabs and panes. Existing terminals keep their current directory.
+            </p>
+
+            <Field>
+              <FieldLabel>New tabs</FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  value={newTabDirectory}
+                  placeholder={settings?.profileDirectory || "~"}
+                  onChange={(event) => setNewTabDirectory(event.target.value)}
+                />
+                <Button type="button" variant="outline" disabled={choosingFor !== null} onClick={() => choose(setNewTabDirectory, "tab")}>
+                  {choosingFor === "tab" ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
+                  Choose
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Leave empty to start in the profile directory (~).</p>
+            </Field>
+
+            <Field>
+              <FieldLabel>New panes</FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  value={newPaneDirectory}
+                  placeholder="Current directory"
+                  onChange={(event) => setNewPaneDirectory(event.target.value)}
+                />
+                <Button type="button" variant="outline" disabled={choosingFor !== null} onClick={() => choose(setNewPaneDirectory, "pane")}>
+                  {choosingFor === "pane" ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
+                  Choose
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Leave empty to inherit the focused pane's current directory.</p>
+            </Field>
+          </FieldSet>
+
+          <FieldSet className="gap-4 rounded-lg border p-4">
+            <FieldLegend className="mb-0 px-1">Terminal behavior</FieldLegend>
+            <p className="text-xs text-muted-foreground">
+              Control terminal history, focus treatment, clipboard behavior, and restored layouts.
+            </p>
+
+            <Field>
+              <FieldLabel>Scrollback lines</FieldLabel>
+              <Input
+                type="number"
+                min="0"
+                max="100000"
+                step="1000"
+                value={scrollbackLines}
+                onChange={(event) => setScrollbackLines(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">0 disables history; maximum 100,000 lines.</p>
+            </Field>
+
+            <Field>
+              <div className="flex items-center justify-between gap-3">
+                <FieldLabel>Inactive pane opacity</FieldLabel>
+                <span className="text-xs tabular-nums text-muted-foreground">{Math.round(inactivePaneOpacity * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.2"
+                max="0.95"
+                step="0.05"
+                value={inactivePaneOpacity}
+                className="w-full accent-primary"
+                onChange={(event) => setInactivePaneOpacity(Number(event.target.value))}
+              />
+              <p className="text-xs text-muted-foreground">Controls how strongly terminal panes without focus are dimmed.</p>
+            </Field>
+
+            <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
+              <Checkbox
+                checked={showProjectIcons}
+                onCheckedChange={(checked) => setShowProjectIcons(checked === true)}
+              />
+              <div>
+                <p className="text-sm font-medium">Show project icons in terminal tabs</p>
+                <p className="text-xs text-muted-foreground">
+                  Prefer a favicon or app icon from assets, then the project’s colored initial.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
+              <Checkbox
+                checked={copyOnSelection}
+                onCheckedChange={(checked) => setCopyOnSelection(checked === true)}
+              />
+              <div>
+                <p className="text-sm font-medium">Copy selected text to clipboard</p>
+                <p className="text-xs text-muted-foreground">
+                  Automatically copy completed terminal selections to the system clipboard.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
+              <Checkbox
+                checked={closeTerminalsOnAppExit}
+                onCheckedChange={(checked) => setCloseTerminalsOnAppExit(checked === true)}
+              />
+              <div>
+                <p className="text-sm font-medium">Close terminal tabs when quitting</p>
+                <p className="text-xs text-muted-foreground">
+                  Discard saved terminal tabs and pane layouts so every app launch starts on Main with no terminals.
+                </p>
+              </div>
+            </label>
+
+            <div className="rounded-md border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="grid gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium">Shift+Enter multiline in shells</p>
+                    <Badge variant={terminalShellIntegrationBadgeVariant(shellIntegration)}>
+                      {terminalShellIntegrationBadgeText(shellIntegration)}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {terminalShellIntegrationStatusText(shellIntegration)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {terminalShellIntegrationDetailText(shellIntegration)}
+                  </p>
+                  {shellIntegration?.targetConfigPath && (
+                    <p className="break-all text-xs text-muted-foreground">
+                      Managed file: {shellIntegration.targetConfigPath}
+                    </p>
                   )}
+                  {shellIntegration?.startupFilePath && (
+                    <p className="break-all text-xs text-muted-foreground">
+                      Startup file: {shellIntegration.startupFilePath}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
-                    size="sm"
-                    variant={recordingAction === action.id ? "secondary" : "outline"}
-                    disabled={isSaving || (recordingAction !== null && recordingAction !== action.id)}
-                    onClick={(event) => {
-                      if (recordingAction === action.id) cancelShortcutRecording();
-                      else startShortcutRecording(action.id, event.currentTarget);
-                    }}
-                    onKeyDown={(event) => recordShortcut(event, action.id)}
-                    onBlur={() => {
-                      if (recordingActionRef.current === action.id) cancelShortcutRecording();
-                    }}
+                    variant="outline"
+                    disabled={isShellIntegrationBusy || !onRefreshShellIntegration}
+                    onClick={refreshShellIntegration}
                   >
-                    <Keyboard />
-                    {recordingAction === action.id ? "Cancel" : "Change"}
+                    {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+                    Refresh
                   </Button>
+                  {shellIntegration?.installed ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isShellIntegrationBusy || !shellIntegration?.supported || !onUninstallShellIntegration}
+                      onClick={uninstallShellIntegration}
+                    >
+                      {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
+                      Remove
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      disabled={isShellIntegrationBusy || !shellIntegration?.supported || !onInstallShellIntegration}
+                      onClick={installShellIntegration}
+                    >
+                      {isShellIntegrationBusy ? <LoaderCircle className="animate-spin" /> : <SquareTerminal />}
+                      Install
+                    </Button>
+                  )}
                 </div>
               </div>
-            ))}
+            </div>
+          </FieldSet>
+
+          <details className="group rounded-lg border">
+            <summary className="flex cursor-pointer items-center justify-between gap-3 p-4 text-sm font-medium">
+              Quickstart
+              <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="grid gap-3 border-t p-4">
+              <p className="text-xs text-muted-foreground">Offer commands when path conditions match a single pane’s current directory. Rules run only when you activate Quickstart. Order controls placement within each side.</p>
+              <p className="text-xs text-muted-foreground">
+                Relative paths check for existing files or directories. Absolute directory conditions must end in <code>/</code>: <code>/Projects/app/</code> matches that directory only, <code>/Projects/*/</code> matches immediate children, and <code>/Projects/**/</code> matches descendants at any depth. Both wildcard examples exclude <code>/Projects/</code> itself. Absolute file checks are not supported.
+              </p>
+              {quickstartRules.map((rule, index) => {
+                const update = (patch) => setQuickstartRules((current) => current.map((item) => item.id === rule.id ? { ...item, ...patch } : item));
+                const move = (offset) => setQuickstartRules((current) => {
+                  const next = [...current];
+                  [next[index], next[index + offset]] = [next[index + offset], next[index]];
+                  return next;
+                });
+                return (
+                  <div key={rule.id} className="grid gap-3 rounded-md border p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rule.enabled} onChange={(event) => update({ enabled: event.target.checked })} />Enabled</label>
+                      <Button type="button" size="sm" variant="outline" aria-label={`Move ${rule.name || "rule"} up`} disabled={index === 0} onClick={() => move(-1)}>↑</Button>
+                      <Button type="button" size="sm" variant="outline" aria-label={`Move ${rule.name || "rule"} down`} disabled={index === quickstartRules.length - 1} onClick={() => move(1)}>↓</Button>
+                      <Button type="button" size="sm" variant="outline" aria-label={`Delete ${rule.name || "rule"}`} onClick={() => setQuickstartRules((current) => current.filter((item) => item.id !== rule.id))}><Trash2 /></Button>
+                    </div>
+                    <Field><FieldLabel htmlFor={`quickstart-name-${rule.id}`}>Name</FieldLabel><Input id={`quickstart-name-${rule.id}`} value={rule.name} onChange={(event) => update({ name: event.target.value })} /></Field>
+                    <Field><FieldLabel htmlFor={`quickstart-paths-${rule.id}`}>Path conditions (one per line)</FieldLabel><Textarea id={`quickstart-paths-${rule.id}`} rows={2} value={rule.paths.join("\n")} onChange={(event) => update({ paths: event.target.value.split("\n") })} /></Field>
+                    <div className="flex flex-wrap gap-4">
+                      <label className="grid gap-1 text-sm">Match<select className="rounded-md border bg-background p-2" value={rule.matchMode} onChange={(event) => update({ matchMode: event.target.value })}><option value="any">Any condition matches</option><option value="all">All conditions match</option></select></label>
+                      <label className="grid gap-1 text-sm">Position<select className="rounded-md border bg-background p-2" value={rule.position} onChange={(event) => update({ position: event.target.value })}>{["left", "right", "top", "bottom"].map((position) => <option key={position} value={position}>{position}</option>)}</select></label>
+                    </div>
+                    <Field><FieldLabel htmlFor={`quickstart-command-${rule.id}`}>Command</FieldLabel><Textarea id={`quickstart-command-${rule.id}`} rows={2} value={rule.command} onChange={(event) => update({ command: event.target.value })} /></Field>
+                  </div>
+                );
+              })}
+              {!quickstartRules.length && <p className="text-sm text-muted-foreground">No Quickstart rules configured.</p>}
+              <Button type="button" variant="outline" onClick={() => setQuickstartRules((current) => [...current, { id: crypto.randomUUID(), name: "", enabled: true, paths: [""], matchMode: "any", command: "", position: "right" }])}>Add rule</Button>
+            </div>
+          </details>
+
+          <details
+            className="group rounded-lg border"
+            onToggle={(event) => {
+              if (!event.currentTarget.open && recordingAction !== null) cancelShortcutRecording();
+            }}
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-medium marker:hidden">
+              <span className="flex items-center gap-2">
+                <Keyboard className="size-4 text-muted-foreground" />
+                Terminal shortcuts
+              </span>
+              <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
+            </summary>
+            <FieldSet className="grid gap-3 border-t p-4">
+              <FieldLegend className="sr-only">Terminal shortcuts</FieldLegend>
+              <p className="text-xs text-muted-foreground">
+                Cmd/Ctrl+T, Cmd/Ctrl+W, and Cmd/Ctrl+0–9 remain fixed.
+              </p>
+              <div className="grid gap-2">
+                {TERMINAL_SHORTCUT_ACTIONS.map((action) => (
+                  <div key={action.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/20 p-3">
+                    <span className="text-sm">{action.label}</span>
+                    <div className="flex items-center gap-2">
+                      <Kbd className="h-7 px-2 text-sm">{formatShortcut(shortcuts[action.id])}</Kbd>
+                      {recordingAction === action.id && (
+                        <span className="text-xs text-muted-foreground">Press shortcut…</span>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={recordingAction === action.id ? "secondary" : "outline"}
+                        disabled={isSaving || (recordingAction !== null && recordingAction !== action.id)}
+                        onClick={(event) => {
+                          if (recordingAction === action.id) cancelShortcutRecording();
+                          else startShortcutRecording(action.id, event.currentTarget);
+                        }}
+                        onKeyDown={(event) => recordShortcut(event, action.id)}
+                        onBlur={() => {
+                          if (recordingActionRef.current === action.id) cancelShortcutRecording();
+                        }}
+                      >
+                        <Keyboard />
+                        {recordingAction === action.id ? "Cancel" : "Change"}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {shortcutError && <p className="text-sm text-destructive" role="alert">{shortcutError}</p>}
+            </FieldSet>
+          </details>
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={isSaving || recordingAction !== null} onClick={save}>
+              {isSaving && <LoaderCircle className="animate-spin" />}
+              Save terminal
+            </Button>
+            <Button type="button" variant="outline" onClick={() => { stopShortcutRecording(); setShortcutError(""); setNewTabDirectory(""); setNewPaneDirectory(""); setInactivePaneOpacity(0.65); setCloseTerminalsOnAppExit(false); setCopyOnSelection(true); setFontFamily("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"); setFontSize("13"); setLineHeight("100"); setHorizontalSpacing("100"); setScrollbackLines("10000"); setShortcuts({ ...DEFAULT_TERMINAL_SHORTCUTS }); setQuickstartRules(defaultQuickstartRules()); }}>
+              <RotateCcw className="size-4" />
+              Restore defaults
+            </Button>
           </div>
-          {shortcutError && <p className="text-sm text-destructive" role="alert">{shortcutError}</p>}
-        </FieldSet>
-      </details>
-
+        </>
+      )}
       {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
-
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={isSaving || recordingAction !== null} onClick={save}>
-          {isSaving && <LoaderCircle className="animate-spin" />}
-          Save terminal
-        </Button>
-        <Button type="button" variant="outline" onClick={() => { stopShortcutRecording(); setShortcutError(""); setNewTabDirectory(""); setNewPaneDirectory(""); setInactivePaneOpacity(0.65); setCloseTerminalsOnAppExit(false); setCopyOnSelection(true); setFontFamily("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"); setFontSize("13"); setLineHeight("100"); setHorizontalSpacing("100"); setScrollbackLines("10000"); setShortcuts({ ...DEFAULT_TERMINAL_SHORTCUTS }); setQuickstartRules(defaultQuickstartRules()); }}>
-          <RotateCcw className="size-4" />
-          Restore defaults
-        </Button>
-      </div>
     </div>
   );
 }

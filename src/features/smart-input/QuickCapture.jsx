@@ -1,3 +1,4 @@
+import { useAiSessionsEnabled, useDetectedAiSources } from "@/features/ai-sessions/useDetectedAiSources";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -62,11 +63,14 @@ const EMPTY_AGENT_RESULT = { sessions: [], revision: "", loadedAt: Date.now() };
 
 export function QuickCapture() {
   useSynchronizedTheme();
+  const sessionsEnabled = useAiSessionsEnabled();
+  const hasDetectedAiSources = useDetectedAiSources().length > 0 && sessionsEnabled;
   const [activeTab, setActiveTab] = useState("inbox");
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [terminalEnabled, setTerminalEnabled] = useState(false);
   const [agentSettings, setAgentSettings] = useState(null);
   const [agentResult, setAgentResult] = useState(EMPTY_AGENT_RESULT);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -96,7 +100,10 @@ export function QuickCapture() {
     agentSettings,
     agentSearchQuery,
     agentResult.loadedAt,
-  ), [agentResult, agentSettings, agentSearchQuery]);
+  ).map((session) => ({
+    ...session,
+    openTargets: (session.openTargets || []).filter((target) => terminalEnabled || target !== "terminal"),
+  })), [agentResult, agentSettings, agentSearchQuery, terminalEnabled]);
   const visiblePrograms = useMemo(
     () => filterPrograms(programs, programSearchQuery),
     [programSearchQuery, programs],
@@ -107,7 +114,8 @@ export function QuickCapture() {
     agentLoadRun.current = run;
     setAgentsLoading(true);
     try {
-      const settings = normalizeAiSessionSettings(await api.listAiSessionSettings());
+      const [savedSettings, terminalSettings] = await Promise.all([api.listAiSessionSettings(), api.listTerminalSettings()]);
+      const settings = normalizeAiSessionSettings(savedSettings);
       let result;
       if (import.meta.env.DEV && new URLSearchParams(window.location.search).get("demo") === "readme") {
         const { createReadmeDemoState } = await import("@/demo/readmeDemoState");
@@ -124,6 +132,7 @@ export function QuickCapture() {
       }
       if (agentLoadRun.current !== run) return;
       setAgentSettings(settings);
+      setTerminalEnabled(terminalSettings.enabled !== false);
       const normalized = normalizeAiSessionSnapshot(result);
       agentRevision.current = normalized.revision;
       setAgentResult(normalized);
@@ -149,6 +158,7 @@ export function QuickCapture() {
   }, []);
 
   const activateTab = useCallback((tab, { refresh = true } = {}) => {
+    if (tab === "agents" && !hasDetectedAiSources) return;
     setActiveTab(tab);
     setError("");
     if (tab === "agents") {
@@ -167,7 +177,7 @@ export function QuickCapture() {
         : tab === "agents" ? agentSearchInputRef : programSearchInputRef;
       target.current?.focus({ preventScroll: true });
     });
-  }, [loadAgents, loadPrograms]);
+  }, [loadAgents, loadPrograms, hasDetectedAiSources]);
 
   useEffect(() => {
     if (!isDesktopApp()) {
@@ -443,14 +453,14 @@ export function QuickCapture() {
             shortcut={`${modifier}I`}
             onClick={() => activateTab("inbox", { refresh: false })}
           />
-          <OverlayTab
+          {hasDetectedAiSources && <OverlayTab
             active={activeTab === "agents"}
             icon={Bot}
             label="AI Agents"
             shortcut={`${modifier}B`}
             waitingForInput={hasWaitingAiSession}
             onClick={() => activateTab("agents")}
-          />
+          />}
           <OverlayTab
             active={activeTab === "programs"}
             icon={AppWindow}

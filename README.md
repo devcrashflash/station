@@ -25,6 +25,12 @@ The same overlay surfaces recent Codex and Claude sessions, prioritizes agents w
 - **See the shape of your day.** Combine calendar events with GitHub, GitLab, Trello, and Jira activity in a searchable timeline and Markdown summary.
 - **Stay productive offline.** Projects, tasks, resources, and most organization workflows load from the local database first.
 
+## Optional workspace features
+
+Settings includes separate **Terminal**, **AI Sessions**, **Review**, and **Activity** controls. Disable Terminal to hide its tab bar and shortcuts while preserving saved layouts and any running processes. Disable AI Sessions to hide AI Agents from navigation and Quick Capture and pause background monitoring. Review can be disabled independently, and Activity can be hidden from navigation without deleting its history.
+
+AI Agents and AI Commands appear when Station detects a supported Codex or Claude CLI or desktop installation. AI Commands remain available independently of the AI Sessions toggle; CLI commands require Terminal to be enabled.
+
 ## A complete developer workspace
 
 ### Built-in terminals
@@ -200,7 +206,7 @@ access is only required for actions that explicitly sync external metadata or
 edit/modify external systems, plus a lightweight non-blocking update check at
 startup and every six hours. Updates settings show the last attempted and successful
 checks, the most recent check failure, and the last update installed through Station.
-Automatic check failures are recorded without opening a dialog. Installation requires
+Automatic checks can be disabled under **Settings → Updates**; manual checks remain available. Automatic check failures are recorded without opening a dialog. Installation requires
 choosing Install & Restart; checks pause while installation or restart is pending.
 Provider sync may start automatically after local data has rendered when it runs
 as bounded background work. Foreground syncs should show status while they run,

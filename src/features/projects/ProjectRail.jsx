@@ -18,7 +18,9 @@ export function ProjectRail({
   onShowInbox,
   onAddProject,
   onShowActivity,
+  showActivity = true,
   onShowAgents,
+  showAiAgents = true,
   onShowSettings,
 }) {
   const modifier = shortcutModifier();
@@ -122,7 +124,7 @@ export function ProjectRail({
         <FileSearch />
       </Button>
 
-      <Button
+      {showAiAgents && <Button
         className={cn("relative mt-2 shrink-0", isAgentsSelected && "bg-sidebar-accent")}
         size="icon"
         variant="ghost"
@@ -148,9 +150,9 @@ export function ProjectRail({
         >
           {aiSessionsShortcut}
         </span>
-      </Button>
+      </Button>}
 
-      <Button
+      {showActivity && <Button
         className={cn("mt-2 shrink-0", isActivitySelected && "bg-sidebar-accent")}
         size="icon"
         variant="ghost"
@@ -159,7 +161,8 @@ export function ProjectRail({
         onClick={onShowActivity}
       >
         <Activity />
-      </Button>
+      </Button>}
+
 
       <Button
         className="mt-2 shrink-0"

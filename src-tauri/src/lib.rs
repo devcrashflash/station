@@ -1244,8 +1244,42 @@ impl Default for CommandSettings {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+struct ActivitySettings {
+    enabled: bool,
+}
+
+impl Default for ActivitySettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[tauri::command]
+fn list_activity_settings(state: tauri::State<'_, AppState>) -> Result<ActivitySettings, String> {
+    let db = state.db.lock().map_err(db_error)?;
+    let stored = get_app_setting(&db, "activity_settings").map_err(db_error)?;
+    Ok(stored
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+fn save_activity_settings(
+    state: tauri::State<'_, AppState>,
+    input: ActivitySettings,
+) -> Result<ActivitySettings, String> {
+    let db = state.db.lock().map_err(db_error)?;
+    let value = serde_json::to_string(&input).map_err(db_error)?;
+    set_app_setting(&db, "activity_settings", Some(&value)).map_err(db_error)?;
+    Ok(input)
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct AiSessionSettings {
+    #[serde(default = "default_ai_sessions_enabled")]
+    enabled: bool,
     codex_cli: bool,
     codex_desktop: bool,
     claude_cli: bool,
@@ -1259,6 +1293,10 @@ struct AiSessionSettings {
     background_refresh_interval_seconds: u64,
     #[serde(default = "default_ai_session_done_state_duration")]
     done_state_duration_seconds: u64,
+}
+
+fn default_ai_sessions_enabled() -> bool {
+    true
 }
 
 fn default_ai_session_foreground_refresh_interval() -> u64 {
@@ -1316,6 +1354,7 @@ fn normalize_ai_session_done_state_duration(value: u64) -> u64 {
 impl Default for AiSessionSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             codex_cli: true,
             codex_desktop: true,
             claude_cli: true,
@@ -1736,6 +1775,8 @@ pub fn run() {
             file_search::list_search_directory,
             file_search::open_search_file,
             file_previews::file_search_thumbnail,
+            file_previews::file_search_icon,
+            ai_sessions::detect_ai_sources,
             ai_sessions::latest_ai_sessions,
             ai_sessions::latest_ai_session_status,
             ai_sessions::refresh_ai_sessions,
@@ -1833,6 +1874,8 @@ pub fn run() {
             delete_ai_prompt,
             inspect_ai_prompt_branches,
             open_ai_prompt_thread,
+            list_activity_settings,
+            save_activity_settings,
             list_command_settings,
             save_command_settings,
             list_ai_session_settings,
@@ -2575,6 +2618,7 @@ fn list_ai_session_settings(
 
 #[tauri::command]
 fn save_ai_session_settings(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     monitor: tauri::State<'_, ai_sessions::AiSessionMonitorHandle>,
     mut input: AiSessionSettings,
@@ -2591,6 +2635,7 @@ fn save_ai_session_settings(
         set_app_setting(&db, AI_SESSION_SETTINGS_KEY, Some(&value)).map_err(db_error)?;
     }
     monitor.update_settings(input);
+    let _ = app.emit("ai-session-settings-changed", input);
     Ok(input)
 }
 
@@ -16205,6 +16250,7 @@ mod tests {
         assert_eq!(
             load_ai_session_settings(&db).expect("load legacy settings"),
             AiSessionSettings {
+                enabled: true,
                 codex_cli: false,
                 codex_desktop: true,
                 claude_cli: false,
@@ -16244,6 +16290,7 @@ mod tests {
         assert_eq!(migrated.done_state_duration_seconds, 3 * 60 * 60);
 
         let settings = AiSessionSettings {
+            enabled: false,
             codex_cli: false,
             codex_desktop: true,
             claude_cli: true,

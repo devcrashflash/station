@@ -752,6 +752,25 @@ fn desktop_available(_provider: &str) -> bool {
     false
 }
 
+/// Detect installations independently of recent sessions or enabled sources.
+#[tauri::command]
+pub async fn detect_ai_sources() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut sources = Vec::new();
+        for provider in ["codex", "claude"] {
+            if command_available(provider) {
+                sources.push(format!("{provider}Cli"));
+            }
+            if desktop_available(provider) {
+                sources.push(format!("{provider}Desktop"));
+            }
+        }
+        sources
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 fn open_targets(provider: &str) -> Vec<String> {
     open_targets_with(command_available(provider), desktop_available(provider))
 }
@@ -2455,6 +2474,13 @@ fn scan_ai_sessions(
     claude_cache: &mut ClaudeDiscoveryCache,
     claude_live_cache: &mut ClaudeLiveStateCache,
 ) -> Result<AiSessionList, String> {
+    if !settings.enabled {
+        return Ok(AiSessionList {
+            sessions: vec![],
+            archived_sessions: vec![],
+            warnings: vec![],
+        });
+    }
     let mut sessions = Vec::new();
     let mut internal_codex_ids = HashSet::new();
     let mut warnings = Vec::new();
@@ -2606,10 +2632,22 @@ fn run_monitor(app: tauri::AppHandle, handle: AiSessionMonitorHandle) {
                 let requested = runtime.requested_generation > runtime.completed_generation;
                 let interval = AiSessionMonitorHandle::polling_interval(&runtime);
                 let due = last_attempt_at
-                    .map(|attempt| attempt.elapsed() >= interval)
+                    .map(|attempt| runtime.settings.enabled && attempt.elapsed() >= interval)
                     .unwrap_or(true);
                 if requested || due {
                     break (runtime.settings, runtime.requested_generation);
+                }
+                if !runtime.settings.enabled {
+                    match wake.wait(runtime) {
+                        Ok(next_runtime) => {
+                            runtime = next_runtime;
+                            continue;
+                        }
+                        Err(error) => {
+                            eprintln!("AI session monitor wait failed: {error}");
+                            return;
+                        }
+                    }
                 }
                 let remaining = interval.saturating_sub(
                     last_attempt_at
@@ -4445,6 +4483,7 @@ mod tests {
         codex_desktop.origin = "desktop".to_string();
         let codex_unknown = session("codex-unknown", 100, None);
         let settings = AiSessionSettings {
+            enabled: true,
             codex_cli: false,
             codex_desktop: true,
             claude_cli: false,
@@ -4466,6 +4505,7 @@ mod tests {
         parent.origin = "desktop".to_string();
         let child = session("child", 100, Some("parent"));
         let settings = AiSessionSettings {
+            enabled: true,
             codex_cli: true,
             codex_desktop: false,
             claude_cli: true,

@@ -78,6 +78,7 @@ async function openSessionInTerminal(session) {
 
 export function AiAgentsView({
   settings,
+  terminalEnabled = true,
   result,
   loading,
   activeViewRequestKey = 0,
@@ -323,6 +324,7 @@ export function AiAgentsView({
                   <SessionRow
                     key={`${session.provider}:${session.id}`}
                     session={session}
+                    terminalEnabled={terminalEnabled}
                     now={displayNow}
                     expanded={expanded.has(session.id)}
                     archived={sessionView === "archived"}
@@ -412,6 +414,7 @@ function AiSessionFilters({ settings, filters, onChange }) {
 
 function SessionRow({
   session,
+  terminalEnabled,
   now,
   expanded,
   archived,
@@ -428,9 +431,10 @@ function SessionRow({
   const providerSyncedArchive = session.archiveScope === "provider";
   const archiveBadgeLabel = aiSessionArchiveBadgeLabel(session);
   const actionLabel = aiSessionArchiveActionLabel(session, archived);
-  const preferredOpenTarget = aiSessionPreferredOpenTarget(session);
-  const hasBothOpenTargets = session.openTargets?.includes("terminal")
-    && session.openTargets.includes("desktop");
+  const openTargets = (session.openTargets || []).filter((target) => terminalEnabled || target !== "terminal");
+  const preferredOpenTarget = aiSessionPreferredOpenTarget({ ...session, openTargets });
+  const hasBothOpenTargets = openTargets.includes("terminal")
+    && openTargets.includes("desktop");
   return (
     <div className="border-b last:border-b-0">
       <div className="flex min-w-0 items-center gap-3 p-4">
@@ -519,13 +523,13 @@ function SessionRow({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
-                {session.openTargets.includes("terminal") && (
+                {openTargets.includes("terminal") && (
                   <DropdownMenuItem onSelect={() => onResume("terminal")}>
                     <SquareTerminal />
                     Resume in CLI
                   </DropdownMenuItem>
                 )}
-                {session.openTargets.includes("desktop") && (
+                {openTargets.includes("desktop") && (
                   <DropdownMenuItem onSelect={() => onResume("desktop")}>
                     <ExternalLink />
                     Resume in Desktop

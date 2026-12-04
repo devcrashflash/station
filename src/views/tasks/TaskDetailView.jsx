@@ -710,7 +710,7 @@ export function TaskDetailView({
             </div>
           </Panel>
 
-          <Panel title="Commands" icon={Signpost}>
+          {(canReviewResource || aiPrompts.length > 0) && <Panel title="Commands" icon={Signpost}>
             <div className="grid gap-2">
               {canReviewResource && (
                 <Button
@@ -746,7 +746,7 @@ export function TaskDetailView({
                 <EmptyState text="No commands available." />
               )}
             </div>
-          </Panel>
+          </Panel>}
 
           <Panel title="Related tasks" icon={ClipboardList}>
             <div className="grid gap-4">

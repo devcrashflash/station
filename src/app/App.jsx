@@ -1,3 +1,5 @@
+import { useDetectedAiSources } from "@/features/ai-sessions/useDetectedAiSources";
+import { availableAiPromptSources } from "@/lib/aiSessions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -172,14 +174,18 @@ function App() {
     detectedBrowserBundleId: null,
     browserBundleId: null,
   });
+  const [activitySettings, setActivitySettings] = useState({ enabled: true });
   const [commandSettings, setCommandSettings] = useState({
     reviewEnabled: true,
   });
   const [aiSessionSettings, setAiSessionSettings] = useState({
     ...DEFAULT_AI_SESSION_SETTINGS,
   });
+  const detectedAiSources = useDetectedAiSources();
+  const hasDetectedAiSources = detectedAiSources.length > 0;
   const [aiSessionSettingsReady, setAiSessionSettingsReady] = useState(false);
   const [terminalSettings, setTerminalSettings] = useState({
+    enabled: true,
     newTabDirectory: null,
     newPaneDirectory: null,
     inactivePaneOpacity: 0.65,
@@ -423,6 +429,18 @@ function App() {
     () => projects.find((project) => project.id === selectedTask?.projectId) || null,
     [projects, selectedTask],
   );
+  const availablePromptSources = availableAiPromptSources(detectedAiSources, aiSessionSettings, terminalSettings.enabled !== false);
+  const promptSessionSettings = {
+    ...aiSessionSettings,
+    ...Object.fromEntries(["codexCli", "codexDesktop", "claudeCli", "claudeDesktop"].map((key) => [key, availablePromptSources.some((source) => source.key === key)])),
+  };
+  const aiSessionsVisible = hasDetectedAiSources && aiSessionSettings.enabled !== false;
+  useEffect(() => {
+    if (showAiAgents && aiSessionSettings.enabled === false) navigateToLocation(inboxLocation());
+  }, [showAiAgents, aiSessionSettings.enabled]);
+  useEffect(() => {
+    if (showActivity && !activitySettings.enabled) navigateToLocation(inboxLocation());
+  }, [showActivity, activitySettings.enabled]);
   const aiSessionMonitor = useAiSessionMonitor({
     settings: aiSessionSettings,
     settingsReady: aiSessionSettingsReady,
@@ -541,7 +559,7 @@ function App() {
           return;
         }
         flushSync(() => {
-          if (destination === AI_SESSIONS_DESTINATION) {
+          if (destination === AI_SESSIONS_DESTINATION && aiSessionsVisible) {
             navigateToLocation(agentsLocation());
             setAiSessionsActiveViewRequestKey((current) => current + 1);
           } else if (destination === SMART_INBOX_DESTINATION) {
@@ -563,7 +581,7 @@ function App() {
       active = false;
       unlisten?.();
     };
-  }, [requestProjectSwitcher, showNotice]);
+  }, [requestProjectSwitcher, showNotice, aiSessionsVisible]);
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -574,7 +592,7 @@ function App() {
         event.preventDefault();
         navigateToLocation(inboxLocation());
         setSmartInboxFocusRequestKey((current) => current + 1);
-      } else if (isWorkspaceShortcut(event, "b")) {
+      } else if (aiSessionsVisible && isWorkspaceShortcut(event, "b")) {
         event.preventDefault();
         navigateToLocation(agentsLocation());
         setAiSessionsActiveViewRequestKey((current) => current + 1);
@@ -586,7 +604,7 @@ function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [requestProjectSwitcher]);
+  }, [requestProjectSwitcher, aiSessionsVisible]);
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -602,7 +620,7 @@ function App() {
   }, [selectedProjectId]);
 
   async function refreshShell() {
-    const [projectList, connectionList, calendarAccountList, aiPromptList, directoryList, browserSettingsResult, commandSettingsResult, aiSessionSettingsResult, terminalSettingsResult, terminalFontList, terminalShellIntegrationResult, lifecycleSettingsResult, quickCaptureSettingsResult, recentFileList, todoList] = await Promise.all([
+    const [projectList, connectionList, calendarAccountList, aiPromptList, directoryList, browserSettingsResult, commandSettingsResult, aiSessionSettingsResult, terminalSettingsResult, terminalFontList, terminalShellIntegrationResult, lifecycleSettingsResult, quickCaptureSettingsResult, recentFileList, todoList, activitySettingsResult] = await Promise.all([
       api.listProjects(),
       api.listConnections(),
       api.listCalendarAccounts(),
@@ -618,6 +636,7 @@ function App() {
       api.quickCaptureSettings(),
       api.listRecentDirectoryFiles(),
       api.listSmartInboxTodos(),
+      api.listActivitySettings(),
     ]);
     setProjects(dedupeProjects(projectList));
     setConnections(connectionList);
@@ -626,6 +645,7 @@ function App() {
     setDirectories(directoryList);
     setBrowserSettings(browserSettingsResult);
     setCommandSettings(commandSettingsResult);
+    setActivitySettings(activitySettingsResult);
     setAiSessionSettings(aiSessionSettingsResult);
     setAiSessionSettingsReady(true);
     setTerminalSettings(terminalSettingsResult);
@@ -954,10 +974,12 @@ function App() {
   }
 
   function showActivityView() {
+    if (!activitySettings.enabled) return;
     navigateToLocation(activityLocation(formatLocalDate()));
   }
 
   function showAiAgentsView() {
+    if (!aiSessionsVisible) return;
     navigateToLocation(agentsLocation());
   }
 
@@ -999,7 +1021,9 @@ function App() {
       onShowInbox={showDashboard}
       onShowProject={showProjectFromBreadcrumb}
       onAddProject={() => setShowProjectForm(true)}
+      showActivity={activitySettings.enabled}
       onShowActivity={showActivityView}
+      showAiAgents={aiSessionsVisible}
       onShowAgents={showAiAgentsView}
       onShowSettings={() => {
         setSettingsInitialSection("accounts");
@@ -1011,8 +1035,8 @@ function App() {
         <TaskDetailView
           task={selectedTask}
           project={selectedTaskProject}
-          aiPrompts={aiPrompts}
-          aiSessionSettings={aiSessionSettings}
+          aiPrompts={aiPrompts.filter((prompt) => availablePromptSources.some((source) => source.provider === prompt.agentType && source.origin === (prompt.agentOrigin || "desktop")))}
+          aiSessionSettings={promptSessionSettings}
           commandSettings={commandSettings}
           localResources={localResources}
           homeDirectory={terminalSettings.profileDirectory}
@@ -1121,6 +1145,7 @@ function App() {
         <FileSearchView search={fileSearch} onNotice={showNotice} />
       ) : showAiAgents ? (
         <AiAgentsView
+          terminalEnabled={terminalSettings.enabled !== false}
           settings={aiSessionSettings}
           result={aiSessionMonitor.result}
           loading={aiSessionMonitor.loading}
@@ -1375,8 +1400,15 @@ function App() {
           connections={connections}
           aiPrompts={aiPrompts}
           directories={directories}
+          detectedAiSources={detectedAiSources}
           browserSettings={browserSettings}
           commandSettings={commandSettings}
+          activitySettings={activitySettings}
+          onSaveActivitySettings={async (payload) => {
+            const next = await api.saveActivitySettings(payload);
+            setActivitySettings(next);
+            return next;
+          }}
           aiSessionSettings={aiSessionSettings}
           terminalSettings={terminalSettings}
           terminalFonts={terminalFonts}

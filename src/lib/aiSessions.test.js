@@ -35,6 +35,7 @@ import {
   normalizeAiSessionForegroundRefreshInterval,
   normalizeAiSessionDoneDuration,
   normalizeAiSessionSettings,
+  availableAiPromptSources,
   preferredAiSessionSource,
   sortAiSessions,
   sortArchivedAiSessions,
@@ -86,6 +87,7 @@ test("prioritizes waiting session trees while preserving activity order", () => 
 
 test("normalizes source settings and detects an all-disabled configuration", () => {
   assert.deepEqual(normalizeAiSessionSettings({ codexCli: false }), {
+    enabled: true,
     codexCli: false,
     codexDesktop: true,
     claudeCli: true,
@@ -303,6 +305,7 @@ test("migrates legacy refresh settings and detects waiting child sessions", () =
     codexCli: false,
     refreshIntervalSeconds: 5,
   }), {
+    enabled: true,
     codexCli: false,
     codexDesktop: true,
     claudeCli: true,
@@ -591,4 +594,19 @@ test("filters and counts archived sessions by their archive time", () => {
     168: 2,
     720: 3,
   });
+});
+
+test("AI commands require detected sources and remain independent of session visibility", () => {
+  assert.deepEqual(availableAiPromptSources([], {}), []);
+  assert.deepEqual(availableAiPromptSources(["codexCli", "claudeDesktop"], { enabled: false }).map(({ key }) => key), ["codexCli", "claudeDesktop"]);
+  assert.deepEqual(availableAiPromptSources(["codexCli", "claudeDesktop"], {}, false).map(({ key }) => key), ["claudeDesktop"]);
+  assert.deepEqual(availableAiPromptSources(["codexCli"], { codexCli: false }), []);
+});
+
+test("AI session master toggle preserves individual source preferences", () => {
+  const disabled = normalizeAiSessionSettings({ enabled: false, codexCli: false });
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.codexCli, false);
+  assert.equal(disabled.claudeDesktop, true);
+  assert.equal(normalizeAiSessionSettings({ ...disabled, enabled: true }).codexCli, false);
 });

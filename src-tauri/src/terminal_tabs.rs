@@ -107,6 +107,7 @@ const TERMINAL_BASE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettings {
+    enabled: bool,
     new_tab_directory: Option<String>,
     new_pane_directory: Option<String>,
     inactive_pane_opacity: f64,
@@ -171,6 +172,7 @@ fn default_pane_focus_shortcut(key: &str) -> String {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettingsInput {
+    enabled: Option<bool>,
     new_tab_directory: Option<String>,
     new_pane_directory: Option<String>,
     inactive_pane_opacity: Option<f64>,
@@ -257,6 +259,7 @@ pub struct WorkspaceTab {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceTabsSnapshot {
+    terminal_enabled: bool,
     tabs: Vec<WorkspaceTab>,
     active_tab_id: String,
     terminal_persistence_degraded: bool,
@@ -421,6 +424,7 @@ struct ProcessInfo {
 }
 
 struct TerminalTabsRuntime {
+    enabled: bool,
     tabs: Vec<TerminalTab>,
     active_tab_id: String,
     new_tab_directory: Option<String>,
@@ -778,8 +782,11 @@ fn snapshot_from_runtime(runtime: &TerminalTabsRuntime) -> WorkspaceTabsSnapshot
         running: true,
         exit_code: None,
     });
-    tabs.extend(runtime.tabs.iter().map(TerminalTab::snapshot));
+    if runtime.enabled {
+        tabs.extend(runtime.tabs.iter().map(TerminalTab::snapshot));
+    }
     WorkspaceTabsSnapshot {
+        terminal_enabled: runtime.enabled,
         tabs,
         active_tab_id: runtime.active_tab_id.clone(),
         terminal_persistence_degraded: runtime.persistence_degraded,
@@ -840,6 +847,7 @@ fn load_runtime(db: &SqliteConnection) -> Result<TerminalTabsRuntime, String> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(db_error)?;
     Ok(TerminalTabsRuntime {
+        enabled: terminal_enabled(db),
         tabs,
         active_tab_id: MAIN_TAB_ID.to_string(),
         new_tab_directory: get_app_setting(db, NEW_TAB_DIRECTORY_SETTING_KEY)
@@ -870,6 +878,36 @@ pub fn initialize_state(db: &SqliteConnection) -> Result<TerminalTabsState, Stri
     })
 }
 
+fn terminal_enabled(db: &SqliteConnection) -> bool {
+    get_app_setting(db, "terminal_enabled")
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("false")
+}
+
+fn ensure_terminal_enabled(runtime: &TerminalTabsRuntime) -> Result<(), String> {
+    if runtime.enabled {
+        Ok(())
+    } else {
+        Err("Terminal is disabled in Settings.".into())
+    }
+}
+
+fn workspace_tab_bar_height(window: &Window) -> f64 {
+    let state = window.state::<TerminalTabsState>();
+    let enabled = state
+        .runtime
+        .lock()
+        .map(|runtime| runtime.enabled)
+        .unwrap_or(true);
+    if enabled {
+        TAB_BAR_HEIGHT
+    } else {
+        0.0
+    }
+}
+
 fn content_size(window: &Window) -> Result<LogicalSize<f64>, String> {
     let scale_factor = window.scale_factor().map_err(db_error)?;
     let size = window
@@ -878,7 +916,7 @@ fn content_size(window: &Window) -> Result<LogicalSize<f64>, String> {
         .to_logical::<f64>(scale_factor);
     Ok(LogicalSize::new(
         size.width,
-        (size.height - TAB_BAR_HEIGHT).max(1.0),
+        (size.height - workspace_tab_bar_height(window)).max(1.0),
     ))
 }
 
@@ -895,14 +933,18 @@ fn layout_webviews(window: &Window) -> Result<(), String> {
         .inner_size()
         .map_err(db_error)?
         .to_logical::<f64>(scale_factor);
-    let content_height = (window_size.height - TAB_BAR_HEIGHT).max(1.0);
+    let tab_bar_height = workspace_tab_bar_height(window);
+    let content_height = (window_size.height - tab_bar_height).max(1.0);
     let content_rect = webview_rect(
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(window_size.width, content_height),
     );
     let tab_bar_rect = webview_rect(
         LogicalPosition::new(0.0, content_height),
-        LogicalSize::new(window_size.width, TAB_BAR_HEIGHT.min(window_size.height)),
+        LogicalSize::new(
+            window_size.width,
+            tab_bar_height.max(1.0).min(window_size.height),
+        ),
     );
     for webview in window.webviews() {
         let rect = if webview.label() == TAB_BAR_WEBVIEW_LABEL {
@@ -911,6 +953,13 @@ fn layout_webviews(window: &Window) -> Result<(), String> {
             content_rect
         };
         webview.set_bounds(rect).map_err(db_error)?;
+        if webview.label() == TAB_BAR_WEBVIEW_LABEL {
+            if tab_bar_height > 0.0 {
+                webview.show().map_err(db_error)?;
+            } else {
+                webview.hide().map_err(db_error)?;
+            }
+        }
     }
     Ok(())
 }
@@ -1243,6 +1292,7 @@ fn create_terminal_tab_inner(
     };
     let (tab_id, snapshot) = {
         let mut runtime = state.runtime.lock().map_err(db_error)?;
+        ensure_terminal_enabled(&runtime)?;
         let new_tab_directory = requested_directory.or_else(|| runtime.new_tab_directory.clone());
         let tab_id = super::new_id("terminal_tab");
         runtime.tabs.push(TerminalTab::new_with_cwd(
@@ -1779,6 +1829,9 @@ pub fn activate_tab(
 }
 
 fn activate_runtime_tab(runtime: &mut TerminalTabsRuntime, tab_id: &str) -> Result<(), String> {
+    if tab_id != MAIN_TAB_ID {
+        ensure_terminal_enabled(runtime)?;
+    }
     if tab_id != MAIN_TAB_ID && !runtime.tabs.iter().any(|tab| tab.id == tab_id) {
         return Err("Unknown workspace tab.".to_string());
     }
@@ -2068,6 +2121,7 @@ pub fn split_active_terminal(
     let axis = parse_split_axis(&axis)?;
     let result = {
         let mut runtime = state.runtime.lock().map_err(db_error)?;
+        ensure_terminal_enabled(&runtime)?;
         if runtime.active_tab_id == MAIN_TAB_ID {
             None
         } else {
@@ -3023,6 +3077,7 @@ pub fn list_terminal_settings(
         stored_font_style.as_deref(),
     );
     Ok(TerminalSettings {
+        enabled: terminal_enabled(&db),
         new_tab_directory: get_app_setting(&db, NEW_TAB_DIRECTORY_SETTING_KEY).map_err(db_error)?,
         new_pane_directory: get_app_setting(&db, NEW_PANE_DIRECTORY_SETTING_KEY)
             .map_err(db_error)?,
@@ -3136,6 +3191,7 @@ pub fn save_terminal_settings(
     .round();
     {
         let db = state.db.lock().map_err(db_error)?;
+        let enabled = input.enabled.unwrap_or_else(|| terminal_enabled(&db));
         let scrollback_lines = requested_scrollback_lines
             .unwrap_or_else(|| terminal_scrollback_lines(&db) as i64)
             .clamp(0, MAX_SCROLLBACK_LINES as i64) as u32;
@@ -3155,6 +3211,13 @@ pub fn save_terminal_settings(
             None => quickstart::load(&db)?,
         };
         quickstart::validate_for_save(&quickstart_rules)?;
+        set_app_setting(
+            &db,
+            "terminal_enabled",
+            Some(if enabled { "true" } else { "false" }),
+        )
+        .map_err(db_error)?;
+
         set_app_setting(
             &db,
             SHOW_PROJECT_ICONS_SETTING_KEY,
@@ -3221,12 +3284,22 @@ pub fn save_terminal_settings(
         let shortcuts_json = serde_json::to_string(&shortcuts).map_err(db_error)?;
         set_app_setting(&db, SHORTCUTS_SETTING_KEY, Some(&shortcuts_json)).map_err(db_error)?;
     }
-    {
+    let settings = list_terminal_settings(app.clone(), state)?;
+    let snapshot = {
         let mut runtime = terminal_state.runtime.lock().map_err(db_error)?;
         runtime.new_tab_directory = new_tab_directory;
         runtime.new_pane_directory = new_pane_directory;
+        runtime.enabled = settings.enabled;
+        if !runtime.enabled {
+            runtime.active_tab_id = MAIN_TAB_ID.to_string();
+        }
+        snapshot_from_runtime(&runtime)
+    };
+    apply_active_webview(&app, &snapshot.active_tab_id)?;
+    if let Some(window) = app.get_window("main") {
+        layout_webviews(&window)?;
     }
-    let settings = list_terminal_settings(app.clone(), state)?;
+    emit_snapshot(&app, &snapshot);
     let _ = app.emit("terminal-settings-changed", &settings);
     Ok(settings)
 }
@@ -3479,6 +3552,7 @@ fn spawn_terminal_session(
 ) -> Result<TerminalAttachmentResult, String> {
     let cwd = {
         let runtime = state.runtime.lock().map_err(db_error)?;
+        ensure_terminal_enabled(&runtime)?;
         validate_pane(&runtime, tab_id, pane_id)?;
         pane_cwd(app, &runtime, tab_id, pane_id)?
     };
@@ -3504,7 +3578,9 @@ fn spawn_terminal_session(
 
     let (generation, attachment_id, flush_pending_input) = {
         let mut runtime = state.runtime.lock().map_err(db_error)?;
-        if let Err(error) = validate_pane(&runtime, tab_id, pane_id) {
+        if let Err(error) =
+            ensure_terminal_enabled(&runtime).and_then(|_| validate_pane(&runtime, tab_id, pane_id))
+        {
             let _ = killer.kill();
             return Err(error);
         }
@@ -4266,8 +4342,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn disabled_terminal_hides_tabs_and_prevents_activation_without_deleting_layouts() {
+        let mut runtime = runtime(&["tab"], MAIN_TAB_ID);
+        runtime.enabled = false;
+        let snapshot = snapshot_from_runtime(&runtime);
+        assert!(!snapshot.terminal_enabled);
+        assert_eq!(snapshot.tabs.len(), 1);
+        assert!(activate_runtime_tab(&mut runtime, "tab").is_err());
+        assert!(activate_runtime_tab(&mut runtime, MAIN_TAB_ID).is_ok());
+        assert_eq!(runtime.tabs.len(), 1);
+        runtime.enabled = true;
+        assert_eq!(snapshot_from_runtime(&runtime).tabs.len(), 2);
+        assert!(activate_runtime_tab(&mut runtime, "tab").is_ok());
+    }
+
+    #[test]
+    fn terminal_enabled_defaults_on_and_reads_disabled_setting() {
+        let db = SqliteConnection::open_in_memory().unwrap();
+        crate::init_database(&db).unwrap();
+        assert!(terminal_enabled(&db));
+        set_app_setting(&db, "terminal_enabled", Some("false")).unwrap();
+        assert!(!terminal_enabled(&db));
+        set_app_setting(&db, "terminal_enabled", Some("true")).unwrap();
+        assert!(terminal_enabled(&db));
+    }
+
     fn runtime(ids: &[&str], active: &str) -> TerminalTabsRuntime {
         TerminalTabsRuntime {
+            enabled: true,
             tabs: ids
                 .iter()
                 .map(|id| TerminalTab::new((*id).to_string(), (*id).to_string()))

@@ -76,6 +76,7 @@ export function preferredAiSessionSource(settings, agentType, agentOrigin) {
 }
 
 export const DEFAULT_AI_SESSION_SETTINGS = {
+  enabled: true,
   codexCli: true,
   codexDesktop: true,
   claudeCli: true,
@@ -122,6 +123,7 @@ export function aiSessionPollingIntervalMs(settings, foreground) {
 export function normalizeAiSessionSettings(settings) {
   const legacyForegroundInterval = settings?.refreshIntervalSeconds;
   return {
+    enabled: settings?.enabled !== false,
     ...Object.fromEntries(
       AI_SESSION_SOURCE_OPTIONS.map(({ key }) => [
         key,
@@ -403,5 +405,13 @@ export function sortArchivedAiSessions(sessions) {
     Number(right.archivedAt || 0) - Number(left.archivedAt || 0)
     || String(left.provider).localeCompare(String(right.provider))
     || String(left.id).localeCompare(String(right.id))
+  ));
+}
+
+// Installation availability and user source preferences are separate concerns.
+export function availableAiPromptSources(detectedSources, settings, terminalEnabled = true) {
+  const detected = new Set(detectedSources);
+  return enabledAiSessionSourceOptions(settings).filter((source) => (
+    detected.has(source.key) && (terminalEnabled || source.origin !== "cli")
   ));
 }

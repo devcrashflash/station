@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   AppUpdateManager,
+  AUTOMATIC_UPDATES_STORAGE_KEY,
+  readAutomaticUpdatesEnabled,
   LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_CHECK_RETRY_INTERVAL_MS,
@@ -473,4 +475,87 @@ test("failed installation preserves the previously recorded installation", async
   assert.equal(manager.snapshot().phase, "error");
   assert.deepEqual(manager.snapshot().lastInstalledUpdate, { version: "0.10.15", at: 1000 });
   assert.deepEqual(JSON.parse(storage.getItem(UPDATE_HISTORY_STORAGE_KEY)).lastInstalledUpdate, { version: "0.10.15", at: 1000 });
+});
+
+test("automatic update preference defaults on and persists across manager restarts", () => {
+  const storage = memoryStorage();
+  assert.equal(readAutomaticUpdatesEnabled(storage), true);
+  const manager = new AppUpdateManager({ desktop: true, storage, adapter: {} });
+  manager.setAutomaticUpdatesEnabled(false);
+  assert.equal(storage.getItem(AUTOMATIC_UPDATES_STORAGE_KEY), "false");
+  const restored = new AppUpdateManager({ desktop: true, storage, adapter: {} });
+  assert.equal(restored.snapshot().automaticUpdatesEnabled, false);
+  restored.setAutomaticUpdatesEnabled(true);
+  assert.equal(readAutomaticUpdatesEnabled(storage), true);
+});
+
+test("disabled automatic updates skip startup, timer and resume checks while allowing manual checks", async () => {
+  const storage = memoryStorage({ [AUTOMATIC_UPDATES_STORAGE_KEY]: "false" });
+  let checks = 0;
+  let scheduled = 0;
+  let cleared = 0;
+  let intervalCallback;
+  const manager = new AppUpdateManager({
+    desktop: true, storage, nowFn: () => 1_800_000_000_000,
+    adapter: { async check() { checks += 1; return null; } },
+    setIntervalFn(callback) { scheduled += 1; intervalCallback = callback; return 1; },
+    clearIntervalFn() { cleared += 1; },
+    documentTarget: { visibilityState: "visible", addEventListener() {}, removeEventListener() {} },
+  });
+  await manager.start();
+  await manager.handleResume();
+  manager.handleVisibilityChange();
+  await manager.check();
+  assert.equal(checks, 0);
+  assert.equal(scheduled, 0);
+  assert.equal(manager.snapshot().lastCheckAttemptAt, null);
+  manager.setAutomaticUpdatesEnabled(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checks, 1);
+  assert.equal(scheduled, 1);
+  manager.setAutomaticUpdatesEnabled(false);
+  assert.equal(cleared, 1);
+  intervalCallback(); // A queued callback must also respect the disabled preference.
+  manager.handleResume();
+  manager.handleVisibilityChange();
+  assert.equal(checks, 1);
+  await manager.check({ manual: true });
+  assert.equal(checks, 2);
+  assert.equal(manager.snapshot().lastCheckSource, "manual");
+  await manager.stop();
+});
+
+test("disabling during an automatic request releases its result without prompting", async () => {
+  const result = deferred();
+  const update = fakeUpdate();
+  const manager = new AppUpdateManager({ desktop: true, storage: memoryStorage(), adapter: { async check() { return result.promise; } } });
+  const checking = manager.check();
+  manager.setAutomaticUpdatesEnabled(false);
+  result.resolve(update);
+  await checking;
+  assert.equal(update.closeCalls, 1);
+  assert.equal(manager.snapshot().phase, "idle");
+  assert.equal(manager.snapshot().promptOpen, false);
+  assert.equal(manager.snapshot().lastSuccessfulCheckAt, null);
+});
+
+test("disabling automatic updates does not interrupt an explicit manual check", async () => {
+  const result = deferred();
+  const update = fakeUpdate();
+  const manager = new AppUpdateManager({ desktop: true, storage: memoryStorage(), adapter: { async check() { return result.promise; } } });
+  const checking = manager.check({ manual: true });
+  manager.setAutomaticUpdatesEnabled(false);
+  result.resolve(update);
+  await checking;
+  assert.equal(manager.snapshot().promptOpen, true);
+  assert.equal(update.closeCalls, 0);
+  await manager.dismiss();
+});
+
+test("a failed preference save leaves the automatic update setting unchanged", () => {
+  const manager = new AppUpdateManager({ desktop: true, adapter: {}, storage: {
+    getItem() { return null; }, setItem() { throw new Error("storage blocked"); },
+  } });
+  assert.throws(() => manager.setAutomaticUpdatesEnabled(false), /storage blocked/);
+  assert.equal(manager.snapshot().automaticUpdatesEnabled, true);
 });

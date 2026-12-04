@@ -263,7 +263,10 @@ pub struct QuickstartPreview {
 }
 
 fn eligible_tab<'a>(runtime: &'a TerminalTabsRuntime, tab_id: &str) -> Option<&'a TerminalTab> {
-    if runtime.active_tab_id != tab_id || runtime.startup_input_gates.contains(tab_id) {
+    if !runtime.enabled
+        || runtime.active_tab_id != tab_id
+        || runtime.startup_input_gates.contains(tab_id)
+    {
         return None;
     }
     let tab = runtime.tabs.iter().find(|tab| tab.id == tab_id)?;
@@ -483,6 +486,7 @@ mod tests {
             *running = true;
         }
         TerminalTabsRuntime {
+            enabled: true,
             tabs: vec![tab],
             active_tab_id: "tab".into(),
             new_tab_directory: None,

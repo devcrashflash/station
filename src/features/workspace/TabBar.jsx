@@ -373,7 +373,7 @@ export function TabBar() {
             </div>
           );
         })}
-        <button
+        {snapshot.terminalEnabled !== false && <button
           type="button"
           className="workspace-tab-add"
           title={`New terminal (${newTerminalShortcut})`}
@@ -382,7 +382,7 @@ export function TabBar() {
         >
           <span className="workspace-tab-add-symbol" aria-hidden="true">+</span>
           <span className="workspace-tab-shortcut" aria-hidden="true">{newTerminalShortcut}</span>
-        </button>
+        </button>}
       </div>
       {persistenceWarning && (
         <div

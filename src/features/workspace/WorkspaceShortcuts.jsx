@@ -1,3 +1,4 @@
+import { useAiSessionsEnabled, useDetectedAiSources } from "@/features/ai-sessions/useDetectedAiSources";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -21,6 +22,9 @@ import {
 } from "@/lib/terminalShortcuts";
 
 export function WorkspaceShortcuts() {
+  const sessionsEnabled = useAiSessionsEnabled();
+  const hasDetectedAiSources = useDetectedAiSources().length > 0 && sessionsEnabled;
+  const enabledRef = useRef(false);
   const shortcutsRef = useRef(DEFAULT_TERMINAL_SHORTCUTS);
 
   useEffect(() => {
@@ -29,10 +33,16 @@ export function WorkspaceShortcuts() {
     let unlisten = null;
     async function subscribe() {
       unlisten = await listen("terminal-settings-changed", ({ payload }) => {
-        if (!disposed) shortcutsRef.current = normalizeTerminalShortcuts(payload?.shortcuts);
+        if (!disposed) {
+          shortcutsRef.current = normalizeTerminalShortcuts(payload?.shortcuts);
+          enabledRef.current = payload?.enabled !== false;
+        }
       });
       const settings = await workspaceTabsApi.listTerminalSettings();
-      if (!disposed) shortcutsRef.current = normalizeTerminalShortcuts(settings?.shortcuts);
+      if (!disposed) {
+        shortcutsRef.current = normalizeTerminalShortcuts(settings?.shortcuts);
+        enabledRef.current = settings?.enabled !== false;
+      }
     }
     subscribe().catch(console.error);
     return () => {
@@ -50,6 +60,7 @@ export function WorkspaceShortcuts() {
     }
 
     async function createTerminal() {
+      if (!enabledRef.current) return;
       await workspaceTabsApi.createTerminal();
     }
 
@@ -67,7 +78,7 @@ export function WorkspaceShortcuts() {
         });
         return;
       }
-      if (isWorkspaceShortcut(event, "b")) {
+      if (hasDetectedAiSources && isWorkspaceShortcut(event, "b")) {
         consume(event);
         await emit(APP_NAVIGATION_REQUEST_EVENT, {
           destination: AI_SESSIONS_DESTINATION,
@@ -84,6 +95,7 @@ export function WorkspaceShortcuts() {
         });
         return;
       }
+      if (!enabledRef.current) return;
       const splitAxis = matchesTerminalShortcut(event, shortcutsRef.current.splitRows)
         ? "rows"
         : matchesTerminalShortcut(event, shortcutsRef.current.splitColumns) ? "columns" : null;
@@ -122,7 +134,7 @@ export function WorkspaceShortcuts() {
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("workspace-create-terminal", handleCreateTerminalRequest);
     };
-  }, []);
+  }, [hasDetectedAiSources]);
 
   return null;
 }

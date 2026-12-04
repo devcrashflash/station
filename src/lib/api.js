@@ -59,6 +59,7 @@ const defaultState = {
   aiSessionSettings: { ...DEFAULT_AI_SESSION_SETTINGS },
   aiSessionArchives: [],
   terminalSettings: {
+    enabled: true,
     quickstartRules: defaultQuickstartRules(),
     newTabDirectory: null,
     newPaneDirectory: null,
@@ -80,6 +81,19 @@ const defaultState = {
 };
 
 export const api = {
+  listActivitySettings: () => call("list_activity_settings", {}, () => ({ enabled: readState().activitySettings?.enabled !== false })),
+  saveActivitySettings: (input) => call("save_activity_settings", { input }, () => {
+    const state = readState();
+    state.activitySettings = { enabled: input.enabled !== false };
+    writeState(state);
+    return state.activitySettings;
+  }),
+  detectAiSources: () => call("detect_ai_sources", {}, () => (
+    import.meta.env?.DEV && new URLSearchParams(window.location.search).get("demo") === "readme"
+      ? ["codexCli", "codexDesktop", "claudeCli", "claudeDesktop"]
+      : []
+  )),
+  fileSearchIcon: ({ path }) => call("file_search_icon", { path }, () => null),
   fileSearchThumbnail: ({ path }) => call("file_search_thumbnail", { path }, () => null),
   searchFiles: (payload, options) => searchLocalFiles(payload, options),
   listSearchDirectory: ({ directory } = {}) => call("list_search_directory", { directory }, () => Promise.reject(new Error("File Search requires the macOS desktop app."))),
@@ -996,6 +1010,7 @@ const local = {
       ? state.terminalSettings?.quickstartRules ?? defaultQuickstartRules()
       : migrateLegacyComposeQuickstartRules(state.terminalSettings?.quickstartRules ?? defaultQuickstartRules())));
     state.terminalSettings = {
+      enabled: input.enabled ?? state.terminalSettings?.enabled ?? true,
       quickstartRules,
       newTabDirectory: input.newTabDirectory?.trim() || null,
       newPaneDirectory: input.newPaneDirectory?.trim() || null,

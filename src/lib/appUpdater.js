@@ -2,8 +2,17 @@ export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const UPDATE_CHECK_RETRY_INTERVAL_MS = 5 * 60 * 1000;
 export const UPDATE_CHECK_TIMEOUT_MS = 30 * 1000;
 export const LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY = "dcf-last-automatic-update-check-v1";
+export const AUTOMATIC_UPDATES_STORAGE_KEY = "dcf-automatic-updates-enabled-v1";
 export const UPDATE_HISTORY_STORAGE_KEY = "dcf-update-history-v1";
 export const BUILD_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : null;
+
+export function readAutomaticUpdatesEnabled(storage = globalThis.window?.localStorage) {
+  try {
+    return storage?.getItem(AUTOMATIC_UPDATES_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 export function readLastAutomaticUpdateCheck(storage = globalThis.window?.localStorage) {
   try {
@@ -116,13 +125,17 @@ export class AppUpdateManager {
     this.timerId = null;
     this.runId = 0;
     this.running = false;
+    const automaticUpdatesEnabled = readAutomaticUpdatesEnabled(storage);
     this.state = {
+      automaticUpdatesEnabled,
       supported: desktop,
       currentVersion: desktop ? currentVersion : null,
       lastAutomaticCheckAt: desktop ? readLastAutomaticUpdateCheck(storage) : null,
       ...readUpdateHistory(desktop ? storage : null),
       phase: "idle",
-      message: desktop ? "Updates are checked automatically." : "Updates require the desktop app.",
+      message: desktop
+        ? automaticUpdatesEnabled ? "Updates are checked automatically." : "Automatic update checks are disabled."
+        : "Updates require the desktop app.",
       update: null,
       promptOpen: false,
       progress: { downloaded: 0, total: 0, percent: null },
@@ -158,7 +171,7 @@ export class AppUpdateManager {
   }
 
   checkIfDue = () => {
-    if (!this.running || this.inFlightCheck || this.installationActive) return;
+    if (!this.running || !this.state.automaticUpdatesEnabled || this.inFlightCheck || this.installationActive) return;
     const now = this.nowFn();
     const { lastSuccessfulCheckAt, lastCheckAttemptAt } = this.state;
     if (lastSuccessfulCheckAt && now - lastSuccessfulCheckAt < this.intervalMs) return;
@@ -174,6 +187,35 @@ export class AppUpdateManager {
     if (this.documentTarget?.visibilityState === "visible") this.handleResume();
   };
 
+  scheduleAutomaticChecks() {
+    if (!this.desktop || !this.running || !this.state.automaticUpdatesEnabled || this.timerId !== null) return;
+    this.timerId = this.setIntervalFn(() => {
+      this.check({ manual: false }).catch(() => {});
+    }, this.intervalMs);
+  }
+
+  setAutomaticUpdatesEnabled(enabled) {
+    const next = enabled !== false;
+    // Persist first so a storage failure cannot silently lose the preference on restart.
+    this.storage?.setItem(AUTOMATIC_UPDATES_STORAGE_KEY, String(next));
+    const resetAutomaticCheck = !next && this.state.phase === "checking" && this.state.lastCheckSource === "automatic";
+    this.emit({
+      automaticUpdatesEnabled: next,
+      ...(resetAutomaticCheck ? { phase: this.state.update ? "available" : "idle" } : {}),
+      ...(["idle", "available"].includes(this.state.phase) || resetAutomaticCheck
+        ? { message: next ? "Automatic update checks are enabled." : "Automatic update checks are disabled." }
+        : {}),
+    });
+    if (!next && this.timerId !== null) {
+      this.clearIntervalFn(this.timerId);
+      this.timerId = null;
+    }
+    if (next) {
+      this.scheduleAutomaticChecks();
+      this.checkIfDue()?.catch(() => {});
+    }
+  }
+
   async start() {
     if (!this.desktop || this.running) return;
     this.running = true;
@@ -181,9 +223,7 @@ export class AppUpdateManager {
     this.windowTarget?.addEventListener("focus", this.handleResume);
     this.windowTarget?.addEventListener("online", this.handleResume);
     this.documentTarget?.addEventListener("visibilitychange", this.handleVisibilityChange);
-    this.timerId = this.setIntervalFn(() => {
-      this.check({ manual: false }).catch(() => {});
-    }, this.intervalMs);
+    this.scheduleAutomaticChecks();
 
     if (this.running && runId === this.runId) {
       await this.check({ manual: false });
@@ -216,7 +256,7 @@ export class AppUpdateManager {
   }
 
   async check({ manual = false } = {}) {
-    if (!this.desktop || this.installationActive) return null;
+    if (!this.desktop || this.installationActive || (!manual && !this.state.automaticUpdatesEnabled)) return null;
     if (this.inFlightCheck) {
       const inFlightRunId = this.inFlightRunId;
       await this.inFlightCheck;
@@ -247,7 +287,7 @@ export class AppUpdateManager {
 
     try {
       const update = await this.adapter.check();
-      if (checkRunId !== this.runId) {
+      if (checkRunId !== this.runId || (!manual && !this.state.automaticUpdatesEnabled)) {
         await update?.close?.();
         return null;
       }
@@ -299,7 +339,7 @@ export class AppUpdateManager {
       });
       return metadata;
     } catch (error) {
-      if (checkRunId !== this.runId) return null;
+      if (checkRunId !== this.runId || (!manual && !this.state.automaticUpdatesEnabled)) return null;
       this.recordHistory({ lastCheckError: { at: this.nowFn(), message: errorMessage(error) } });
       this.emit({
         phase: previousPhase,
