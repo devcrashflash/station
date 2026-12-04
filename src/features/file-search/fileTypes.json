@@ -1,0 +1,353 @@
+[
+  {
+    "id": "all",
+    "label": "All file types",
+    "icon": "file",
+    "extensions": []
+  },
+  {
+    "id": "images",
+    "label": "Images",
+    "icon": "image",
+    "extensions": [
+      "webp",
+      "gif",
+      "heic",
+      "heif",
+      "avif",
+      "tif",
+      "tiff",
+      "bmp",
+      "ico",
+      "raw"
+    ],
+    "includes": [
+      "jpeg",
+      "png",
+      "svg",
+      "photoshop"
+    ]
+  },
+  {
+    "id": "jpeg",
+    "label": "JPEG images",
+    "icon": "image",
+    "extensions": [
+      "jpg",
+      "jpeg",
+      "jpe"
+    ]
+  },
+  {
+    "id": "png",
+    "label": "PNG images",
+    "icon": "image",
+    "extensions": [
+      "png"
+    ]
+  },
+  {
+    "id": "svg",
+    "label": "SVG images",
+    "icon": "image",
+    "extensions": [
+      "svg"
+    ]
+  },
+  {
+    "id": "documents",
+    "label": "Documents",
+    "icon": "document",
+    "extensions": [
+      "doc",
+      "docx",
+      "odt",
+      "rtf",
+      "pages"
+    ],
+    "includes": [
+      "pdf",
+      "text",
+      "spreadsheets",
+      "presentations"
+    ]
+  },
+  {
+    "id": "pdf",
+    "label": "PDF documents",
+    "icon": "document",
+    "extensions": [
+      "pdf"
+    ]
+  },
+  {
+    "id": "adobe",
+    "label": "Adobe Suite Documents",
+    "icon": "adobe",
+    "extensions": [],
+    "includes": [
+      "photoshop",
+      "illustrator",
+      "indesign",
+      "after-effects",
+      "premiere-pro",
+      "audition",
+      "lightroom",
+      "adobe-xd",
+      "animate",
+      "incopy",
+      "postscript",
+      "pdf"
+    ]
+  },
+  {
+    "id": "photoshop",
+    "label": "Photoshop",
+    "icon": "photoshop",
+    "extensions": [
+      "psd",
+      "psb",
+      "psdt"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "illustrator",
+    "label": "Illustrator",
+    "icon": "illustrator",
+    "extensions": [
+      "ai",
+      "ait"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "indesign",
+    "label": "InDesign",
+    "icon": "indesign",
+    "extensions": [
+      "indd",
+      "idml",
+      "indt",
+      "indb",
+      "indl",
+      "idms",
+      "inx"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "after-effects",
+    "label": "After Effects",
+    "icon": "effects",
+    "extensions": [
+      "aep",
+      "aepx",
+      "aet"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "premiere-pro",
+    "label": "Premiere Pro",
+    "icon": "video",
+    "extensions": [
+      "prproj",
+      "prtl"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "audition",
+    "label": "Audition",
+    "icon": "audio",
+    "extensions": [
+      "sesx",
+      "ses"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "lightroom",
+    "label": "Lightroom",
+    "icon": "camera",
+    "extensions": [
+      "lrcat",
+      "lrcat-data",
+      "lrtemplate"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "adobe-xd",
+    "label": "Adobe XD",
+    "icon": "design",
+    "extensions": [
+      "xd"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "animate",
+    "label": "Animate",
+    "icon": "effects",
+    "extensions": [
+      "fla",
+      "xfl"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "incopy",
+    "label": "InCopy",
+    "icon": "indesign",
+    "extensions": [
+      "icml",
+      "icma",
+      "icap",
+      "icmt",
+      "incx"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "postscript",
+    "label": "PostScript / EPS",
+    "icon": "illustrator",
+    "extensions": [
+      "eps",
+      "ps"
+    ],
+    "adobe": true
+  },
+  {
+    "id": "text",
+    "label": "Text files",
+    "icon": "text",
+    "extensions": [
+      "txt",
+      "md",
+      "markdown",
+      "rst",
+      "log",
+      "conf",
+      "cfg",
+      "ini",
+      "env"
+    ],
+    "includes": [
+      "code"
+    ]
+  },
+  {
+    "id": "code",
+    "label": "Source code",
+    "icon": "code",
+    "extensions": [
+      "js",
+      "jsx",
+      "ts",
+      "tsx",
+      "mjs",
+      "cjs",
+      "py",
+      "rb",
+      "php",
+      "rs",
+      "go",
+      "java",
+      "c",
+      "h",
+      "cpp",
+      "hpp",
+      "cs",
+      "swift",
+      "kt",
+      "sh",
+      "bash",
+      "zsh",
+      "html",
+      "css",
+      "scss",
+      "vue",
+      "svelte",
+      "sql",
+      "json",
+      "xml",
+      "yaml",
+      "yml"
+    ]
+  },
+  {
+    "id": "spreadsheets",
+    "label": "Spreadsheets",
+    "icon": "spreadsheet",
+    "extensions": [
+      "xls",
+      "xlsx",
+      "ods",
+      "numbers",
+      "csv",
+      "tsv"
+    ]
+  },
+  {
+    "id": "presentations",
+    "label": "Presentations",
+    "icon": "presentation",
+    "extensions": [
+      "ppt",
+      "pptx",
+      "odp",
+      "key"
+    ]
+  },
+  {
+    "id": "audio",
+    "label": "Audio",
+    "icon": "audio",
+    "extensions": [
+      "mp3",
+      "m4a",
+      "aac",
+      "aiff",
+      "aif",
+      "wav",
+      "flac",
+      "ogg",
+      "opus"
+    ]
+  },
+  {
+    "id": "video",
+    "label": "Videos",
+    "icon": "video",
+    "extensions": [
+      "mp4",
+      "m4v",
+      "mov",
+      "mkv",
+      "avi",
+      "webm",
+      "mpeg",
+      "mpg",
+      "3gp"
+    ]
+  },
+  {
+    "id": "archives",
+    "label": "Archives",
+    "icon": "archive",
+    "extensions": [
+      "zip",
+      "tar",
+      "gz",
+      "bz2",
+      "xz",
+      "7z",
+      "rar",
+      "tgz",
+      "zst"
+    ]
+  }
+]

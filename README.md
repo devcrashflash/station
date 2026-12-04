@@ -57,6 +57,20 @@ Both wildcard examples exclude `/Users/alex/Projects/` itself. Use **All conditi
 
 ![Quickstart beneath the terminal prompt, offering Docker Compose and Symfony with a single Cmd+S button and X/Esc dismissal](docs/assets/station-quickstart.png)
 
+### File Search
+
+Choose **File Search** in the navigation rail to browse your Mac's directories above a searchable file list. It starts in your Documents folder; change this under **Settings → File Search → Starting directory**. Use Home, Mac, Up, breadcrumbs, or enter an absolute path to navigate. Searching includes subdirectories by default; clear **Include subdirectories** to search only the selected directory. Without an active filter or filename, the list shows files directly in that directory.
+
+File type buttons provide readable categories and icons, including images, PDF documents, text, source code, spreadsheets, audio, video, and archives. Open **More types** and star the types you want to keep in the quick filters; favorites are remembered. The active type remains visible even if it is not a favorite. Type filters work without a filename. Hidden files and directories are hidden by default; **Show hidden** includes dotfiles and files marked hidden by Finder. Image results show small native thumbnails as they become visible, with a file icon when a preview is unavailable. Thumbnails are generated in temporary storage; originals are unchanged.
+
+**Adobe Suite Documents** is starred by default and combines native Adobe project formats plus PDF and PostScript/EPS. Separate filters cover Photoshop, Illustrator, InDesign, After Effects, Premiere Pro, Audition, Lightroom, Adobe XD, Animate, and InCopy. File type filters use a shared catalog of filename extensions; **Images** includes JPEG, PNG, SVG, Photoshop, and the other supported image formats. Existing saved favorites remain unchanged.
+
+The compact directory grid and results share one scroll area. Breadcrumbs sit above the directory grid with **Up** and a left arrow beside them. Search stays sticky with the current path and a button to reopen the directory navigator. Type and date filters sit in a right-hand panel beside the file list, with exclusions collapsed at the bottom. On narrow windows, the filters stack above the results. Use the date timeline to drag a range, enter exact dates, or apply a quick range. Switch between **Date modified** and **Date created**; dates include the entire selected days in your local timezone. Date filters also work without a filename. **All time** clears the date range.
+
+Expand **Search exclusions** to save directory names or full paths, one per line. `vendor` and `node_modules` are excluded by default. Names match directories anywhere; full paths exclude the specified directory and its descendants. Exclusions affect searches while directory navigation remains available. Results can be opened, revealed in Finder, or copied as full paths.
+
+File Search reads the filesystem directly and does not depend on Spotlight. Matches appear during the scan, with progress and a **Stop** button that keeps matches already found. Changing the query, directory, or filters cancels the previous scan. Excluded and hidden directories are skipped before descending into them; symbolic links are not followed. Unreadable descendants are skipped and counted. Created and modified dates come from filesystem metadata. Searches stop at 200 matches with an indicator to refine the search. File Search requires the macOS desktop app.
+
 ### AI Commands on every task
 
 Turn reusable Codex and Claude prompts into task-level commands. The task retains its description, provider context, related work, and local repositories while the agent runs in the configured desktop or CLI environment.

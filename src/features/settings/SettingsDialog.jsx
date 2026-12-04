@@ -46,6 +46,7 @@ import {
   terminalShortcutConflict,
 } from "@/lib/terminalShortcuts";
 import { cn } from "@/lib/utils";
+import { FileSearchSettings } from "@/features/file-search/FileSearchSettings";
 
 const providerOptions = [
   { value: "gitlab", label: "GitLab" },
@@ -107,6 +108,7 @@ const settingsSections = [
   { id: "commands", label: "Commands", description: "AI Prompts & CLI Commands", icon: Signpost },
   { id: "ai-sessions", label: "AI Sessions", description: "Runners and refresh rate", icon: Bot },
   { id: "directories", label: "Directories", description: "Local source folders", icon: FolderOpen },
+  { id: "file-search", label: "File Search", description: "Starting directory", icon: FolderOpen },
   { id: "quick-capture", label: "Quick Capture", description: "Global capture overlay", icon: Keyboard },
   { id: "appearance", label: "Appearance", description: "Color theme", icon: Palette },
   { id: "terminal", label: "Terminal", description: "Typography and behavior", icon: SquareTerminal },
@@ -446,6 +448,8 @@ export function SettingsDialog({
                 onSave={onSaveAiSessionSettings}
               />
             )}
+
+            {activeTab === "file-search" && <FileSearchSettings />}
 
             {activeTab === "directories" && (
               <DirectoriesTab

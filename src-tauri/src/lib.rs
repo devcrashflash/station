@@ -35,6 +35,8 @@ mod jira;
 use jira::*;
 mod lifecycle;
 mod programs;
+mod file_search;
+mod file_previews;
 mod terminal_tabs;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -1682,6 +1684,7 @@ pub fn run() {
                 quick_capture_settings: Mutex::new(quick_capture_settings),
             });
             app.manage(programs::ProgramCatalog::default());
+            app.manage(file_search::FileSearchState::default());
             app.manage(terminal_tabs_state);
             let ai_session_settings = {
                 let state = app.state::<AppState>();
@@ -1728,6 +1731,11 @@ pub fn run() {
             programs::list_programs,
             programs::program_icon,
             programs::launch_program,
+            file_search::search_files,
+            file_search::cancel_file_search,
+            file_search::list_search_directory,
+            file_search::open_search_file,
+            file_previews::file_search_thumbnail,
             ai_sessions::latest_ai_sessions,
             ai_sessions::latest_ai_session_status,
             ai_sessions::refresh_ai_sessions,

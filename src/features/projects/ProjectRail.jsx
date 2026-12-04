@@ -1,4 +1,4 @@
-import { Activity, Bot, Plus, Settings, Sparkles } from "lucide-react";
+import { Activity, Bot, FileSearch, Plus, Settings, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { shortcutModifier } from "@/lib/keyboardShortcut";
@@ -10,6 +10,8 @@ export function ProjectRail({
   selectedProjectId,
   isActivitySelected,
   isAgentsSelected,
+  isFileSearchSelected,
+  onShowFileSearch,
   hasWaitingAiSession,
   onSelectProject,
   onShowProjectSwitcher,
@@ -27,7 +29,7 @@ export function ProjectRail({
   return (
     <aside className="flex h-full w-20 shrink-0 flex-col items-center overflow-hidden border-r bg-sidebar py-4">
       <Button
-        className={cn("relative mb-4 shrink-0", !selectedProjectId && !isActivitySelected && !isAgentsSelected && "bg-sidebar-accent")}
+        className={cn("relative mb-4 shrink-0", !selectedProjectId && !isActivitySelected && !isAgentsSelected && !isFileSearchSelected && "bg-sidebar-accent")}
         size="icon"
         variant="ghost"
         type="button"
@@ -108,7 +110,20 @@ export function ProjectRail({
       </div>
 
       <Button
-        className={cn("relative mt-4 shrink-0", isAgentsSelected && "bg-sidebar-accent")}
+        className={cn("mt-4 shrink-0", isFileSearchSelected && "bg-sidebar-accent")}
+        size="icon"
+        variant="ghost"
+        type="button"
+        title="File Search"
+        aria-label="File Search"
+        aria-current={isFileSearchSelected ? "page" : undefined}
+        onClick={onShowFileSearch}
+      >
+        <FileSearch />
+      </Button>
+
+      <Button
+        className={cn("relative mt-2 shrink-0", isAgentsSelected && "bg-sidebar-accent")}
         size="icon"
         variant="ghost"
         type="button"

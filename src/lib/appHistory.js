@@ -24,6 +24,10 @@ export function agentsLocation() {
   return { kind: "agents" };
 }
 
+export function fileSearchLocation() {
+  return { kind: "file-search" };
+}
+
 export function unavailableTaskFallback(location, projects) {
   return location?.projectId
     && projects.some((project) => project.id === location.projectId)
@@ -41,6 +45,8 @@ export function appLocationKey(location) {
       return "activity";
     case "agents":
       return "agents";
+    case "file-search":
+      return "file-search";
     default:
       return "inbox";
   }

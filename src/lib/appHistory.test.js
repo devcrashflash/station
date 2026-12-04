@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   activityLocation,
   agentsLocation,
+  fileSearchLocation,
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
@@ -30,6 +31,20 @@ function event(overrides = {}) {
     ...overrides,
   };
 }
+
+test("file search is a distinct destination with back and forward history", () => {
+  let history = createNavigationHistory();
+  history = pushNavigationHistory(history, fileSearchLocation());
+  history = pushNavigationHistory(history, fileSearchLocation());
+  assert.equal(history.entries.length, 2);
+  history = pushNavigationHistory(history, agentsLocation());
+  let movement = moveNavigationHistory(history, "back");
+  assert.deepEqual(movement.location, fileSearchLocation());
+  movement = moveNavigationHistory(movement.history, "back");
+  assert.deepEqual(movement.location, inboxLocation());
+  movement = moveNavigationHistory(movement.history, "forward");
+  assert.deepEqual(movement.location, fileSearchLocation());
+});
 
 test("pushes destinations, suppresses duplicates, and clears forward history", () => {
   let history = createNavigationHistory();

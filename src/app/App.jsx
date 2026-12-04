@@ -22,6 +22,7 @@ import { api, toParsedPayload } from "@/lib/api";
 import {
   activityLocation,
   agentsLocation,
+  fileSearchLocation,
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
@@ -70,6 +71,7 @@ import { ActivityView, useActivityData } from "@/views/activity/ActivityView";
 import { ProjectWorkspaceView } from "@/views/projects/ProjectWorkspaceView";
 import { TaskDetailView } from "@/views/tasks/TaskDetailView";
 import { AiAgentsView } from "@/views/agents/AiAgentsView";
+import { FileSearchView, useFileSearch } from "@/views/files/FileSearchView";
 import { AppShell } from "./AppShell";
 
 function dedupeProjects(projects) {
@@ -228,6 +230,8 @@ function App() {
   const [utilityPage, setUtilityPage] = useState(null);
   const showActivity = utilityPage === "activity";
   const showAiAgents = utilityPage === "agents";
+  const showFileSearch = utilityPage === "file-search";
+  const fileSearch = useFileSearch(showFileSearch);
   const [activityDate, setActivityDate] = useState(() => formatLocalDate());
   const [notice, setNotice] = useState("");
   const [noticeKey, setNoticeKey] = useState(0);
@@ -266,6 +270,7 @@ function App() {
     if (currentTask) return taskLocation(currentTask);
     if (currentUtilityPage === "activity") return activityLocation(currentActivityDate);
     if (currentUtilityPage === "agents") return agentsLocation();
+    if (currentUtilityPage === "file-search") return fileSearchLocation();
     if (currentProjectId) return projectLocation(currentProjectId);
     return inboxLocation();
   }
@@ -291,7 +296,7 @@ function App() {
         : navigationContextRef.current.activityDate,
       selectedProjectId: location.kind === "project" ? location.projectId : null,
       selectedTask: null,
-      utilityPage: location.kind === "activity" || location.kind === "agents"
+      utilityPage: ["activity", "agents", "file-search"].includes(location.kind)
         ? location.kind
         : null,
     };
@@ -306,6 +311,9 @@ function App() {
     } else if (location.kind === "agents") {
       setSelectedProjectId(null);
       setUtilityPage("agents");
+    } else if (location.kind === "file-search") {
+      setSelectedProjectId(null);
+      setUtilityPage("file-search");
     } else {
       setSelectedProjectId(null);
       setUtilityPage(null);
@@ -976,8 +984,10 @@ function App() {
       selectedProject={selectedProject}
       selectedTask={selectedTask}
       selectedTaskProject={selectedTaskProject}
-      title={showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
-      breadcrumbPage={showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
+      title={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
+      breadcrumbPage={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
+      isFileSearchSelected={showFileSearch}
+      onShowFileSearch={() => navigateToLocation(fileSearchLocation())}
       isActivitySelected={showActivity}
       isAgentsSelected={showAiAgents}
       hasWaitingAiSession={aiSessionMonitor.hasWaitingAiSession}
@@ -1107,6 +1117,8 @@ function App() {
             }
           }}
         />
+      ) : showFileSearch ? (
+        <FileSearchView search={fileSearch} onNotice={showNotice} />
       ) : showAiAgents ? (
         <AiAgentsView
           settings={aiSessionSettings}

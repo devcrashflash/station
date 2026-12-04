@@ -1,5 +1,5 @@
 import { defaultQuickstartRules, migrateLegacyComposeQuickstartRules, validateQuickstartRules } from "./terminalQuickstart.js";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   ACTIVITY_SYNC_PROVIDERS,
@@ -80,6 +80,9 @@ const defaultState = {
 };
 
 export const api = {
+  fileSearchThumbnail: ({ path }) => call("file_search_thumbnail", { path }, () => null),
+  searchFiles: (payload, options) => searchLocalFiles(payload, options),
+  listSearchDirectory: ({ directory } = {}) => call("list_search_directory", { directory }, () => Promise.reject(new Error("File Search requires the macOS desktop app."))),
   lifecycleSettings: () => call("lifecycle_settings", {}, () => ({
     ...DEFAULT_LIFECYCLE_SETTINGS,
   })),
@@ -330,6 +333,22 @@ export const api = {
     return call("sync_calendar_events", input, () => local.syncCalendarEvents(input));
   },
 };
+
+async function searchLocalFiles(payload, { onProgress, signal } = {}) {
+  if (!globalThis.window?.__TAURI_INTERNALS__) throw new Error("File Search requires the macOS desktop app.");
+  if (signal?.aborted) return { results: [], truncated: false, cancelled: true };
+  const requestId = crypto.randomUUID();
+  const channel = new Channel();
+  channel.onmessage = (result) => { if (!signal?.aborted) onProgress?.(result); };
+  const cancel = () => { void invoke("cancel_file_search", { requestId }).catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    return await invoke("search_files", { ...payload, requestId, onUpdate: channel });
+  } finally {
+    channel.onmessage = () => {};
+    signal?.removeEventListener("abort", cancel);
+  }
+}
 
 async function call(command, payload, fallback) {
   if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {

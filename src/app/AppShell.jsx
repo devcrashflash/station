@@ -20,6 +20,8 @@ export function AppShell({
   breadcrumbPage,
   isActivitySelected,
   isAgentsSelected,
+  isFileSearchSelected,
+  onShowFileSearch,
   hasWaitingAiSession,
   notice,
   noticeKey,
@@ -61,6 +63,8 @@ export function AppShell({
           selectedProjectId={selectedProjectId}
           isActivitySelected={isActivitySelected}
           isAgentsSelected={isAgentsSelected}
+          isFileSearchSelected={isFileSearchSelected}
+          onShowFileSearch={onShowFileSearch}
           hasWaitingAiSession={hasWaitingAiSession}
           onSelectProject={onSelectProject}
           onShowProjectSwitcher={onShowProjectSwitcher}
