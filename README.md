@@ -43,6 +43,8 @@ Drag local files or folders onto a terminal pane to insert their full paths at t
 
 Terminal applications can copy UTF-8 text to your local clipboard using OSC 52, including over SSH. Clipboard writes are enabled by default, independently of copy-on-selection; clipboard reads are not supported. Remote Vim or Neovim must be configured to send OSC 52 when yanking, and tmux must allow the sequence through. Mouse behavior is unchanged. Requests support the default, `c`, `p`, and `s` targets (all use the system clipboard), with a maximum of 1 MiB of decoded text.
 
+On macOS, new terminal sessions use a UTF-8 locale so CLI apps copying through `pbcopy` preserve table borders, accents, and emoji. Existing UTF-8 locales are preserved. Restart the terminal session after updating to apply this default; shell startup files can override it.
+
 To test from a shell inside Station: `printf '\033]52;c;%s\007' "$(printf 'Hello from Station' | base64 | tr -d '\n')"`, then paste into another application.
 
 ### Project Quickstart

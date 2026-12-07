@@ -11,7 +11,8 @@ import {
 
 const encode = (text) => Buffer.from(text).toString("base64");
 const { Terminal } = createRequire(import.meta.url)("@xterm/xterm");
-const sample = "• Highlight\n• Teaser für Events\n• WF-9924 → Sulu WF-9925\n\tGrüße 👋  \n";
+const sample = "• Highlight\n• Teaser für Events\n• WF-9924 → Sulu WF-9925\n\tGrüße 👋  \n"
+  + "┌───┬────────────────────────┐\n│ 1 │ Publish without review │\n├───┼────────────────────────┤\n└───┴────────────────────────┘\n";
 
 test("routes exact Unicode selections to native clipboard without using browser APIs", async () => {
   const writes = [];
@@ -127,7 +128,7 @@ test("handles copies targeted at xterm's own editable textarea", () => {
 });
 
 test("decodes UTF-8 clipboard text and supported targets without trimming content", () => {
-  const text = "  server {\n\t# Grüße 👋\n}\n";
+  const text = `  server {\n\t# Grüße 👋\n}\n${sample}`;
   for (const target of ["", "c", "p", "s", "cp"]) {
     assert.equal(decodeOsc52Clipboard(`${target};${encode(text)}`), text);
   }

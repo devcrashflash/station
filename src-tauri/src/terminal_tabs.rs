@@ -2283,6 +2283,9 @@ pub fn move_terminal_pane(
 }
 
 fn configure_terminal_environment(command: &mut CommandBuilder) {
+    #[cfg(target_os = "macos")]
+    configure_terminal_locale(command);
+
     // A terminal shell must not inherit command precedence or terminal identity
     // from whichever terminal or IDE launched the desktop app. Start Unix
     // shells from a stable system path and let their startup files add user
@@ -2316,6 +2319,29 @@ fn configure_terminal_environment(command: &mut CommandBuilder) {
     command.env_remove("FORCE_COLOR");
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
+}
+
+#[cfg(target_os = "macos")]
+fn configure_terminal_locale(command: &mut CommandBuilder) {
+    // Finder launches need not inherit a locale. pbcopy then interprets UTF-8
+    // from CLI apps as legacy text (e.g. ─ becomes ‚îÄ). Match the terminal's
+    // UTF-8 encoding at the effective character-locale level, respecting the
+    // LC_ALL > LC_CTYPE > LANG precedence and preserving existing UTF-8 locales.
+    let variable = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find(|key| command.get_env(key).is_some_and(|value| !value.is_empty()))
+        .unwrap_or("LANG");
+    let utf8 = command
+        .get_env(variable)
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| {
+            let locale = value.split('@').next().unwrap_or(value);
+            let locale = locale.to_ascii_lowercase();
+            locale.ends_with(".utf-8") || (variable == "LC_CTYPE" && locale == "utf-8")
+        });
+    if !utf8 {
+        command.env(variable, "en_US.UTF-8");
+    }
 }
 
 fn normalize_terminal_directory(
@@ -5402,6 +5428,86 @@ mod tests {
         assert_eq!(snapshot.title, "Second");
         assert!(snapshot.running);
         assert_eq!(snapshot.exit_code, None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn terminal_locale_defaults_to_utf8_and_honors_locale_precedence() {
+        for (inherited, expected) in [
+            ([None, None, None], [Some("en_US.UTF-8"), None, None]),
+            (
+                [Some(""), Some(""), Some("")],
+                [Some("en_US.UTF-8"), Some(""), Some("")],
+            ),
+            ([Some("C"), None, None], [Some("en_US.UTF-8"), None, None]),
+            (
+                [Some("de_AT.UTF-8"), None, None],
+                [Some("de_AT.UTF-8"), None, None],
+            ),
+            (
+                [Some("C"), Some("UTF-8"), None],
+                [Some("C"), Some("UTF-8"), None],
+            ),
+            (
+                [Some("en_US.UTF-8"), Some("POSIX"), None],
+                [Some("en_US.UTF-8"), Some("en_US.UTF-8"), None],
+            ),
+            (
+                [Some("de_AT.UTF-8"), Some("UTF-8"), Some("C")],
+                [Some("de_AT.UTF-8"), Some("UTF-8"), Some("en_US.UTF-8")],
+            ),
+            (
+                [Some("C"), Some("C"), Some("de_AT.utf8")],
+                [Some("C"), Some("C"), Some("en_US.UTF-8")],
+            ),
+            (
+                [None, None, Some("UTF-8")],
+                [None, None, Some("en_US.UTF-8")],
+            ),
+            (
+                [Some("fr_FR.ISO8859-1"), None, None],
+                [Some("en_US.UTF-8"), None, None],
+            ),
+        ] {
+            let mut command = CommandBuilder::new_default_prog();
+            for (key, value) in ["LANG", "LC_CTYPE", "LC_ALL"].into_iter().zip(inherited) {
+                command.env_remove(key);
+                if let Some(value) = value {
+                    command.env(key, value);
+                }
+            }
+            command.env("LC_TIME", "de_AT.UTF-8");
+            configure_terminal_environment(&mut command);
+            for (key, value) in ["LANG", "LC_CTYPE", "LC_ALL"].into_iter().zip(expected) {
+                assert_eq!(
+                    command.get_env(key),
+                    value.map(std::ffi::OsStr::new),
+                    "{inherited:?}: {key}"
+                );
+            }
+            assert_eq!(
+                command.get_env("LC_TIME"),
+                Some(std::ffi::OsStr::new("de_AT.UTF-8"))
+            );
+
+            // Check the OS's effective encoding too: macOS accepts bare UTF-8
+            // for LC_CTYPE, but not LANG/LC_ALL or Linux's .utf8 spelling.
+            let mut locale = std::process::Command::new("/usr/bin/locale");
+            locale.env_clear().arg("charmap");
+            for key in ["LANG", "LC_CTYPE", "LC_ALL"] {
+                if let Some(value) = command.get_env(key) {
+                    locale.env(key, value);
+                }
+            }
+            let output = locale.output().unwrap();
+            assert!(output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case("UTF-8"),
+                "{inherited:?}: {output:?}"
+            );
+        }
     }
 
     #[test]
