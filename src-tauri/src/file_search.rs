@@ -229,35 +229,6 @@ pub struct FileSearchEntry {
     modified_at: Option<i64>,
 }
 
-fn path_is_hidden(path: &std::path::Path, directory: &std::path::Path) -> bool {
-    if path
-        .ancestors()
-        .take_while(|ancestor| *ancestor != directory)
-        .any(|ancestor| {
-            ancestor
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        })
-    {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt;
-        // UF_HIDDEN is the macOS filesystem flag used by Finder.
-        return path
-            .ancestors()
-            .take_while(|ancestor| *ancestor != directory)
-            .any(|ancestor| {
-                ancestor
-                    .metadata()
-                    .is_ok_and(|metadata| metadata.st_flags() & 0x00008000 != 0)
-            });
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchResult {
@@ -312,11 +283,20 @@ fn read_directory(directory: Option<&str>) -> Result<SearchDirectory, String> {
             continue;
         };
         let metadata = std::fs::symlink_metadata(&candidate).ok();
+        // Ordinary entries need only one stat. Follow symlinks for browsing and
+        // Finder hidden flags, while keeping their own timestamps and icon key.
+        let target_metadata = metadata
+            .as_ref()
+            .filter(|metadata| metadata.file_type().is_symlink())
+            .and_then(|_| candidate.metadata().ok());
+        let visible_metadata = target_metadata.as_ref().or(metadata.as_ref());
+        let name = entry.file_name().to_string_lossy().into_owned();
         entries.push(FileSearchEntry {
-            name: entry.file_name().to_string_lossy().into_owned(),
+            is_hidden: name.starts_with('.')
+                || visible_metadata.is_some_and(|metadata| entry_is_hidden(&name, metadata)),
+            name,
             path: full_path.into(),
-            is_directory: candidate.is_dir(),
-            is_hidden: path_is_hidden(&candidate, &path),
+            is_directory: visible_metadata.is_some_and(|metadata| metadata.is_dir()),
             icon_key: metadata
                 .as_ref()
                 .map(|metadata| crate::file_previews::file_icon_key(&candidate, metadata))
@@ -331,12 +311,12 @@ fn read_directory(directory: Option<&str>) -> Result<SearchDirectory, String> {
                 .and_then(system_time_millis),
         });
     }
-    entries.sort_by(|left, right| {
-        right
-            .is_directory
-            .cmp(&left.is_directory)
-            .then(left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then(left.path.cmp(&right.path))
+    entries.sort_by_cached_key(|entry| {
+        (
+            !entry.is_directory,
+            entry.name.to_lowercase(),
+            entry.path.clone(),
+        )
     });
     Ok(SearchDirectory {
         path: path.to_string_lossy().into_owned(),
@@ -908,6 +888,67 @@ mod tests {
     }
 
     #[test]
+    fn directory_listing_preserves_order_metadata_and_hidden_entries() {
+        let fixture = Fixture::new();
+        fixture.file("zebra.txt");
+        fixture.file("Alpha.txt");
+        fixture.file(".hidden");
+        fixture.file("Zoo/child.txt");
+        fixture.file("apple/child.txt");
+        let listing = read_directory(fixture.0.to_str()).unwrap();
+        let names: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["apple", "Zoo", ".hidden", "Alpha.txt", "zebra.txt"]);
+        for entry in &listing.entries {
+            let metadata = std::fs::symlink_metadata(&entry.path).unwrap();
+            assert_eq!(entry.is_directory, metadata.is_dir());
+            assert_eq!(entry.is_hidden, entry.name.starts_with('.'));
+            assert_eq!(
+                entry.created_at,
+                metadata.created().ok().and_then(system_time_millis)
+            );
+            assert_eq!(
+                entry.modified_at,
+                metadata.modified().ok().and_then(system_time_millis)
+            );
+            assert!(!entry.icon_key.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_listing_follows_directory_links_but_keeps_link_metadata() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let file = fixture.file("target/item.txt");
+        symlink(file.parent().unwrap(), fixture.0.join("folder-link")).unwrap();
+        symlink(&file, fixture.0.join("file-link")).unwrap();
+        symlink(fixture.0.join("missing"), fixture.0.join("broken-link")).unwrap();
+        let listing = read_directory(fixture.0.to_str()).unwrap();
+        for (name, is_directory) in [
+            ("folder-link", true),
+            ("file-link", false),
+            ("broken-link", false),
+        ] {
+            let entry = listing
+                .entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap();
+            let metadata = std::fs::symlink_metadata(&entry.path).unwrap();
+            assert_eq!(entry.is_directory, is_directory);
+            assert_eq!(
+                entry.modified_at,
+                metadata.modified().ok().and_then(system_time_millis)
+            );
+            assert!(!entry.is_hidden);
+        }
+    }
+
+    #[test]
     fn file_actions_require_an_existing_absolute_file() {
         let fixture = Fixture::new();
         assert!(validate_search_file_path("relative.txt").is_err());
@@ -1073,13 +1114,16 @@ mod tests {
         let path = fixture.file("secret.txt");
         assert!(std::process::Command::new("/usr/bin/chflags")
             .arg("hidden")
-            .arg(path)
+            .arg(&path)
             .status()
             .unwrap()
             .success());
         assert!(search(fixture.options("text")).results.is_empty());
         let listing = read_directory(fixture.0.to_str()).unwrap();
         assert!(listing.entries[0].is_hidden);
+        std::os::unix::fs::symlink(&path, fixture.0.join("hidden-target-link")).unwrap();
+        let listing = read_directory(fixture.0.to_str()).unwrap();
+        assert!(listing.entries.iter().all(|entry| entry.is_hidden));
         let mut options = fixture.options("text");
         options.show_hidden = true;
         assert_eq!(search(options).results.len(), 1);

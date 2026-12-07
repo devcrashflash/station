@@ -285,6 +285,8 @@ test("native IPC forwards progress, cancels the matching request, and ignores la
     invoke(command, args) {
       calls.push({ command, args });
       if (command === "search_files") { searchArgs = args; return new Promise((resolve) => { resolveSearch = resolve; }); }
+      // Icons must not hold up either progress or completion.
+      if (command === "file_search_icons") return new Promise(() => {});
       return Promise.resolve();
     },
   } };
@@ -293,13 +295,14 @@ test("native IPC forwards progress, cancels the matching request, and ignores la
     const updates = [];
     const pending = api.searchFiles({ query: "", directory: "/tmp", fileType: "images" }, { onProgress: (result) => updates.push(result), signal: abort.signal });
     callback({ index: 0, message: { results: [{ path: "/tmp/photo.JPG" }], scannedCount: 20 } });
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(updates[0].results[0].path, "/tmp/photo.JPG");
+    assert.equal(calls.some(({ command }) => command === "file_search_icons"), false);
     abort.abort();
     const cancel = calls.find(({ command }) => command === "cancel_file_search");
     assert.equal(cancel.args.requestId, searchArgs.requestId);
     resolveSearch({ results: [], cancelled: true });
     await pending;
+    assert.equal(calls.some(({ command }) => command === "file_search_icons"), false);
     callback({ index: 1, message: { results: [{ path: "/late.png" }] } });
     assert.equal(updates.length, 1);
   } finally { globalThis.window = previous; }

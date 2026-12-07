@@ -1,15 +1,37 @@
 import { useEffect, useRef, useState } from "react";
+import { File, Folder } from "lucide-react";
 import { api } from "@/lib/api";
-import { createFileSearchPreviewLoader, fileSearchIcons } from "@/lib/fileSearchVisuals";
+import { createFileSearchPreviewLoader, fileSearchIcons, observeFileSearchVisual } from "@/lib/fileSearchVisuals";
 
 const loadPreview = createFileSearchPreviewLoader((path) => api.fileSearchThumbnail({ path }));
 
 export function FileSearchFileIcon({ entry, compact = false }) {
+  const element = useRef(null);
+  const [, refresh] = useState(0);
   const source = entry.iconSource || fileSearchIcons.peek(entry);
   const [failed, setFailed] = useState(null);
+  useEffect(() => {
+    if (entry.iconSource) return;
+    if (fileSearchIcons.peek(entry)) {
+      // Another visible row may have filled the cache after this render.
+      if (!source) refresh(version => version + 1);
+      return;
+    }
+    let canceled = false;
+    let unsubscribe;
+    const stopObserving = observeFileSearchVisual(element.current, () => {
+      unsubscribe = fileSearchIcons.subscribe(entry, () => refresh(version => version + 1));
+      if (fileSearchIcons.peek(entry)) refresh(version => version + 1);
+      void fileSearchIcons.prime([entry], { canceled: () => canceled });
+    });
+    return () => { canceled = true; stopObserving(); unsubscribe?.(); };
+  }, [entry.path, entry.name, entry.iconKey, entry.iconSource, entry.isDirectory]);
   const size = compact ? 12 : 32;
-  return <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden ${compact ? "size-3" : "size-8"}`} aria-hidden="true" data-slot="native-file-icon">
-    {source && source !== failed && <img src={source} alt="" width={size} height={size} draggable={false} className="block size-full max-h-full max-w-full object-contain" onError={() => setFailed(source)} />}
+  const Fallback = entry.isDirectory ? Folder : File;
+  return <span ref={element} className={`inline-flex shrink-0 items-center justify-center overflow-hidden ${compact ? "size-3" : "size-8"}`} aria-hidden="true" data-slot="native-file-icon">
+    {source && source !== failed
+      ? <img src={source} alt="" width={size} height={size} draggable={false} className="block size-full max-h-full max-w-full object-contain" onError={() => setFailed(source)} />
+      : <Fallback className="size-full text-muted-foreground" />}
   </span>;
 }
 
@@ -33,12 +55,8 @@ export function FileSearchImagePreview({ entry }) {
         if (!canceled) setPreview({ path: entry.path, source });
       }).catch(() => {});
     };
-    if (typeof IntersectionObserver === "undefined") { load(); return () => { canceled = true; }; }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) { observer.disconnect(); load(); }
-    }, { rootMargin: "100px" });
-    observer.observe(element.current);
-    return () => { canceled = true; observer.disconnect(); };
+    const stopObserving = observeFileSearchVisual(element.current, load);
+    return () => { canceled = true; stopObserving(); };
   }, [entry.path]);
   return <span ref={element} className="inline-flex size-8 shrink-0 items-center justify-center overflow-hidden" aria-hidden="true" data-slot="file-image-preview">
     {source

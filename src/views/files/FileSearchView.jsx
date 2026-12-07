@@ -1,5 +1,4 @@
-import { fileSearchIcons } from "@/lib/fileSearchVisuals";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { formatShortcut } from "@/lib/keyboardShortcut";
 import { readQuickLookShortcut, QUICK_LOOK_SHORTCUT_CHANGED_EVENT, matchesQuickLookShortcut, quickLookShortcutBinding, isFileSearchRenameShortcut } from "@/lib/fileSearchShortcuts";
@@ -78,8 +77,6 @@ export function useFileSearch(active, enabled = true) {
     setDirectoryError("");
     try {
       const next = await api.listSearchDirectory({ directory: path ?? readFileSearchStartingDirectory() });
-      if (run !== directoryRun.current) return;
-      await fileSearchIcons.prime(next.entries);
       if (run !== directoryRun.current) return;
       config.current.directory = next.path;
       setDirectory(next);
@@ -320,17 +317,18 @@ export function FileSearchView({ search, onNotice }) {
   useEffect(() => {
     if (directory && !directoryLoading) searchInput.current?.focus({ preventScroll: true });
   }, [directory?.path, directoryLoading]);
-  const visibleEntries = directory?.entries.filter((entry) => showHidden || (!entry.isHidden && !entry.name.startsWith("."))) || [];
-  const folders = visibleEntries.filter((entry) => entry.isDirectory);
+  const visibleEntries = useMemo(() => directory?.entries.filter((entry) => showHidden || (!entry.isHidden && !entry.name.startsWith("."))) || [], [directory?.entries, showHidden]);
+  const folders = useMemo(() => visibleEntries.filter((entry) => entry.isDirectory), [visibleEntries]);
   const hasSearch = Boolean(normalizeFileSearchQuery(query).trim() || dateRange.from || dateRange.to || fileTypes.length > 0);
-  const files = sortFileSearchEntries(hasSearch ? results : visibleEntries.filter((entry) => !entry.isDirectory), sortOrder);
+  const files = useMemo(() => sortFileSearchEntries(hasSearch ? results : visibleEntries.filter((entry) => !entry.isDirectory), sortOrder), [hasSearch, results, visibleEntries, sortOrder]);
 
-  const groups = groupFileSearchEntries(files);
-  const navigable = groups.flatMap(group => collapsedDirectories.has(group.directory) ? [] : group.entries);
-  const visiblePaths = navigable.map(entry => entry.path).join("\0");
-  const previewPaths = navigable.filter(entry => !entry.isDirectory && (selectedPaths.size < 2 || selectedPaths.has(entry.path))).map(entry => entry.path);
-  const previewPathsKey = previewPaths.join("\0");
-  const selectedPathsKey = [...selectedPaths].join("\0");
+  const groups = useMemo(() => groupFileSearchEntries(files), [files]);
+  const navigable = useMemo(() => groups.flatMap(group => collapsedDirectories.has(group.directory) ? [] : group.entries), [groups, collapsedDirectories]);
+  const visiblePaths = useMemo(() => navigable.map(entry => entry.path).join("\0"), [navigable]);
+  const canPreviewSelection = useMemo(() => navigable.some(entry => selectedPaths.has(entry.path) && !entry.isDirectory), [navigable, selectedPaths]);
+  const previewPaths = useMemo(() => navigable.filter(entry => !entry.isDirectory && (selectedPaths.size < 2 || selectedPaths.has(entry.path))).map(entry => entry.path), [navigable, selectedPaths]);
+  const previewPathsKey = useMemo(() => previewPaths.join("\0"), [previewPaths]);
+  const selectedPathsKey = useMemo(() => [...selectedPaths].join("\0"), [selectedPaths]);
   const previewPathsRef = useRef([]);
   previewPathsRef.current = previewPaths;
   const selectedRef = useRef(null);
@@ -744,13 +742,13 @@ export function FileSearchView({ search, onNotice }) {
                       <Button data-result-action="" variant="ghost" size="icon-xs" title="Browse directory" aria-label={`Browse directory ${group.directory}`} onClick={() => navigate(group.directory)}><FolderOpen /></Button>
                     </div>
                     <ul id={groupId} aria-label={`Files in ${group.directory}`} hidden={collapsed}>
-                    {group.entries.map((result, rowIndex) => {
+                    {!collapsed && group.entries.map((result, rowIndex) => {
                       const type = fileSearchTypeForEntry(result);
                       const isSelected = selectedPaths.has(result.path) && renaming?.entry.path !== result.path;
                       return <FileSearchContextMenu key={result.path} entry={result} supported={supported} onAction={act}
                         selectionCount={selectedPaths.has(result.path) ? selectedPaths.size : 1}
                         onSelectionAction={actOnSelection} selectionBusy={bulkBusy}
-                        canPreviewSelection={navigable.some(entry => selectedPaths.has(entry.path) && !entry.isDirectory)}><li {...fileDragProps(result)} ref={element => { if (element) resultRows.current.set(result.path, element); else resultRows.current.delete(result.path); }}
+                        canPreviewSelection={canPreviewSelection}><li {...fileDragProps(result)} ref={element => { if (element) resultRows.current.set(result.path, element); else resultRows.current.delete(result.path); }}
                         data-file-result="" style={{ scrollMarginTop: "calc(var(--file-search-toolbar-height) + 3rem + 8px)" }} tabIndex={selectedPath === result.path ? 0 : -1}
                         aria-current={selectedPath === result.path ? "true" : undefined}
                         data-selected={isSelected ? "true" : "false"}

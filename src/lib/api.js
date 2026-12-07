@@ -1,4 +1,3 @@
-import { fileSearchIcons } from "./fileSearchVisuals.js";
 import { defaultQuickstartRules, migrateLegacyComposeQuickstartRules, validateQuickstartRules } from "./terminalQuickstart.js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -354,21 +353,13 @@ async function searchLocalFiles(payload, { onProgress, signal } = {}) {
   if (signal?.aborted) return { results: [], truncated: false, cancelled: true };
   const requestId = crypto.randomUUID();
   const channel = new Channel();
-  let delivery = Promise.resolve();
   channel.onmessage = (result) => {
-    delivery = delivery.then(async () => {
-      if (signal?.aborted) return;
-      await fileSearchIcons.prime(result.results);
-      if (!signal?.aborted) onProgress?.(result);
-    }).catch(() => {});
+    if (!signal?.aborted) onProgress?.(result);
   };
   const cancel = () => { void invoke("cancel_file_search", { requestId }).catch(() => {}); };
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    const result = await invoke("search_files", { ...payload, requestId, onUpdate: channel });
-    await delivery;
-    if (!signal?.aborted) await fileSearchIcons.prime(result.results);
-    return result;
+    return await invoke("search_files", { ...payload, requestId, onUpdate: channel });
   } finally {
     channel.onmessage = () => {};
     signal?.removeEventListener("abort", cancel);
