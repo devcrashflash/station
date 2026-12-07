@@ -4,6 +4,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { formatShortcut } from "@/lib/keyboardShortcut";
+import { DEFAULT_QUICK_LOOK_SHORTCUT, QUICK_LOOK_SHORTCUT_CHANGED_EVENT, readQuickLookShortcut, saveQuickLookShortcut, quickLookShortcutFromEvent } from "@/lib/fileSearchShortcuts";
 import { useDirectoryFavorites } from "./useDirectoryFavorites";
 import { api } from "@/lib/api";
 import {
@@ -12,6 +15,17 @@ import {
 } from "@/lib/fileSearch";
 
 export function FileSearchSettings({ enabled = true, onEnabledChange }) {
+  const [quickLookShortcut, setQuickLookShortcut] = useState(readQuickLookShortcut);
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
+  function updateShortcut(value) {
+    try {
+      setQuickLookShortcut(saveQuickLookShortcut(value));
+      window.dispatchEvent(new Event(QUICK_LOOK_SHORTCUT_CHANGED_EVENT));
+      setRecordingShortcut(false);
+      setError("");
+      setNotice("Quick Look shortcut saved.");
+    } catch (error) { setError(error.message); }
+  }
   const [path, setPath] = useState(readFileSearchStartingDirectory);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -69,6 +83,26 @@ export function FileSearchSettings({ enabled = true, onEnabledChange }) {
               <Button type="button" variant="outline" disabled={!supported || busy} onClick={browse}><FolderOpen />Browse</Button>
             </div>
             <p className="text-xs text-muted-foreground">File Search starts in your Documents folder by default. Choose another directory or enter its full path. Saving also switches File Search to this directory.</p>
+          </Field>
+          <Field>
+            <FieldLabel>Quick Look shortcut</FieldLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Kbd>{formatShortcut(quickLookShortcut)}</Kbd>
+              <Button type="button" size="sm" variant={recordingShortcut ? "secondary" : "outline"} disabled={!supported || busy}
+                onClick={() => { setRecordingShortcut(!recordingShortcut); setError(""); setNotice(""); }}
+                onBlur={() => setRecordingShortcut(false)}
+                onKeyDown={event => {
+                  if (!recordingShortcut || event.key === "Tab") return;
+                  event.preventDefault(); event.stopPropagation();
+                  if (event.repeat) return;
+                  const result = quickLookShortcutFromEvent(event);
+                  if (result.status === "cancel") setRecordingShortcut(false);
+                  else if (result.status === "error") setError(result.error);
+                  else if (result.status === "complete") updateShortcut(result.shortcut);
+                }}>{recordingShortcut ? "Press shortcut…" : "Change shortcut"}</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={!supported || busy} onClick={() => updateShortcut(DEFAULT_QUICK_LOOK_SHORTCUT)}>Reset to Space</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Opens or closes Quick Look while files are focused. Changes apply immediately. Escape always closes the preview.</p>
           </Field>
           <section className="space-y-2 border-t pt-4" aria-label="Favorite directories settings">
             <h3 className="text-sm font-medium">Favorite directories</h3>

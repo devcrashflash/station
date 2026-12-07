@@ -1,5 +1,8 @@
 import { fileSearchIcons } from "@/lib/fileSearchVisuals";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { formatShortcut } from "@/lib/keyboardShortcut";
+import { readQuickLookShortcut, QUICK_LOOK_SHORTCUT_CHANGED_EVENT, matchesQuickLookShortcut, quickLookShortcutBinding, isFileSearchRenameShortcut } from "@/lib/fileSearchShortcuts";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Copy, Eye, EyeOff, Folder, FolderOpen, Search } from "lucide-react";
@@ -20,8 +23,10 @@ import { FileTypeFilters } from "@/features/file-search/FileTypeFilters";
 import { useFileSearchDrag } from "@/features/file-search/useFileSearchDrag";
 import { addDays, formatLocalDate } from "@/lib/activity";
 import {
+  replaceFileSearchEntry, validateFileSearchRename, fileSearchRenameSelectionEnd,
+  removeFileSearchEntries, fileSearchSelection, fileSearchSelectionRange, fileSearchNavigationIndex,
   createFileSearchController, DEFAULT_FILE_SEARCH_EXCLUSIONS,
-  emptyFileSearch, FILE_SEARCH_REQUIRED_MESSAGE, normalizeFileSearchExclusions,
+  emptyFileSearch, FILE_SEARCH_REQUIRED_MESSAGE, normalizeFileSearchExclusions, normalizeFileSearchQuery,
   readFileSearchExclusions, saveFileSearchExclusions, supportsFileSearch,
   fileSearchDateBounds, fileSearchTimeline, timelineDayDate, timelineDateRange,
   fileSearchTypeForEntry, formatFileSearchTimestamp, FILE_SEARCH_SORT_OPTIONS, sortFileSearchEntries, groupFileSearchEntries,
@@ -112,7 +117,14 @@ export function useFileSearch(active, enabled = true) {
     ...state, supported, navigate,
     onStopSearch: () => controller.current.stop(),
     onRetrySearch: runSearch,
-    onRefreshDirectory: () => navigate(config.current.directory),
+    onRenameItem(path, entry) {
+      controller.current.rename(path, entry);
+      setDirectory(current => current ? { ...current, entries: replaceFileSearchEntry(current.entries, path, entry) } : current);
+    },
+    onRemoveItem(path) {
+      controller.current.remove(path);
+      setDirectory(current => current ? { ...current, entries: removeFileSearchEntries(current.entries, path) } : current);
+    },
     onQueryChange(value) {
       config.current.query = value;
       setQuery(value);
@@ -192,13 +204,71 @@ function FileDateTimeline({ range, onChange, disabled, error }) {
 export function FileSearchView({ search, onNotice }) {
   const {
     query, results, loading, error, searched, truncated, supported, onQueryChange,
-    scannedCount, skippedCount, cancelled, onStopSearch, onRetrySearch, onRefreshDirectory,
+    scannedCount, skippedCount, cancelled, onStopSearch, onRetrySearch, onRemoveItem, onRenameItem,
     directory, directoryLoading, directoryError, navigate: navigateDirectory, recursive, onRecursiveChange,
     exclusions, onSaveExclusions,
     dateRange, dateError, onDateRangeChange,
     fileTypes, onFileTypesChange, showHidden, onShowHiddenChange, sortOrder, onSortOrderChange,
   } = search;
-  const fileDragProps = useFileSearchDrag(supported, onNotice);
+  const [quickLookShortcut, setQuickLookShortcut] = useState(readQuickLookShortcut);
+  const quickLookShortcutRef = useRef(quickLookShortcut);
+  quickLookShortcutRef.current = quickLookShortcut;
+  useEffect(() => {
+    const refresh = () => setQuickLookShortcut(readQuickLookShortcut());
+    window.addEventListener(QUICK_LOOK_SHORTCUT_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener(QUICK_LOOK_SHORTCUT_CHANGED_EVENT, refresh); window.removeEventListener("storage", refresh); };
+  }, []);
+  const [renaming, setRenaming] = useState(null);
+  const renameInput = useRef(null);
+  const renameSaving = useRef(false);
+  const renameSession = useRef(0);
+  useLayoutEffect(() => {
+    if (!renaming) return;
+    renameInput.current?.focus({ preventScroll: true });
+    renameInput.current?.setSelectionRange(0, fileSearchRenameSelectionEnd(renaming.entry.name));
+  }, [renaming?.session]);
+  const [selectedPath, setSelectedPath] = useState(null);
+  const [selectedPaths, setSelectedPaths] = useState(() => new Set());
+  const selectedPathsRef = useRef(selectedPaths);
+  selectedPathsRef.current = selectedPaths;
+  const selectionAnchor = useRef(null);
+  const selectionDismissed = useRef(false);
+  useEffect(() => {
+    function clearOutsideSelection(event) {
+      if (event.button !== 0 || event.target.closest?.('[data-file-result], [data-slot="file-search-context-menu"]')) return;
+      if (!selectedPathsRef.current.size) return;
+      selectionDismissed.current = true;
+      selectionAnchor.current = null;
+      resultsHadFocus.current = false;
+      const empty = new Set();
+      selectedPathsRef.current = empty;
+      setSelectedPaths(empty);
+    }
+    document.addEventListener("pointerdown", clearOutsideSelection, true);
+    return () => document.removeEventListener("pointerdown", clearOutsideSelection, true);
+  }, []);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selectionIndex = useRef(0);
+  const resultRows = useRef(new Map());
+  const resultsList = useRef(null);
+  const resultsHadFocus = useRef(false);
+  const previewOpen = useRef(false);
+  const previewBusy = useRef(false);
+  const previewSnapshot = useRef("");
+  const previewQueue = useRef(Promise.resolve());
+  const queuePreview = useCallback((command, args) => {
+    const request = previewQueue.current.catch(() => {}).then(() => invoke(command, args));
+    previewQueue.current = request;
+    return request;
+  }, []);
+  const pendingTrash = useRef(new Set());
+  const fileDragProps = useFileSearchDrag(supported, onNotice, {
+    getPaths: entry => selectedPathsRef.current.has(entry.path)
+      ? navigable.filter(item => selectedPathsRef.current.has(item.path)).map(item => item.path)
+      : [entry.path],
+    onStart: path => select(path, false, { preserve: selectedPathsRef.current.has(path) }),
+  });
   const [exclusionsInput, setExclusionsInput] = useState(exclusions.join("\n"));
   const [settingsError, setSettingsError] = useState("");
   const [directoriesOpen, setDirectoriesOpen] = useState(true);
@@ -207,6 +277,32 @@ export function FileSearchView({ search, onNotice }) {
   const searchToolbar = useRef(null);
   const breadcrumbToolbar = useRef(null);
   const searchInput = useRef(null);
+  const pendingDirectoryScroll = useRef(null);
+  useLayoutEffect(() => {
+    const anchor = pendingDirectoryScroll.current;
+    pendingDirectoryScroll.current = null;
+    const scroller = scrollArea.current;
+    if (!anchor || !scroller || !anchor.group.isConnected) return;
+    // Use the group's natural top: its sticky header can still appear at the
+    // toolbar while the scroll position is far down inside that group.
+    const delta = anchor.group.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+    scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: "instant" });
+  }, [collapsedDirectories]);
+
+  function toggleDirectory(directory, event) {
+    const header = event.currentTarget.parentElement;
+    const scroller = scrollArea.current;
+    if (header && scroller) pendingDirectoryScroll.current = {
+      group: header.parentElement,
+      offset: header.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+    };
+    setCollapsedDirectories(previous => {
+      const next = new Set(previous);
+      if (next.has(directory)) next.delete(directory);
+      else next.add(directory);
+      return next;
+    });
+  }
   useEffect(() => {
     const toolbar = searchToolbar.current;
     const updateHeight = () => {
@@ -223,11 +319,183 @@ export function FileSearchView({ search, onNotice }) {
   }, []);
   useEffect(() => {
     if (directory && !directoryLoading) searchInput.current?.focus({ preventScroll: true });
-  }, [directory, directoryLoading]);
+  }, [directory?.path, directoryLoading]);
   const visibleEntries = directory?.entries.filter((entry) => showHidden || (!entry.isHidden && !entry.name.startsWith("."))) || [];
   const folders = visibleEntries.filter((entry) => entry.isDirectory);
-  const hasSearch = Boolean(query.trim() || dateRange.from || dateRange.to || fileTypes.length > 0);
+  const hasSearch = Boolean(normalizeFileSearchQuery(query).trim() || dateRange.from || dateRange.to || fileTypes.length > 0);
   const files = sortFileSearchEntries(hasSearch ? results : visibleEntries.filter((entry) => !entry.isDirectory), sortOrder);
+
+  const groups = groupFileSearchEntries(files);
+  const navigable = groups.flatMap(group => collapsedDirectories.has(group.directory) ? [] : group.entries);
+  const visiblePaths = navigable.map(entry => entry.path).join("\0");
+  const previewPaths = navigable.filter(entry => !entry.isDirectory && (selectedPaths.size < 2 || selectedPaths.has(entry.path))).map(entry => entry.path);
+  const previewPathsKey = previewPaths.join("\0");
+  const selectedPathsKey = [...selectedPaths].join("\0");
+  const previewPathsRef = useRef([]);
+  previewPathsRef.current = previewPaths;
+  const selectedRef = useRef(null);
+  selectedRef.current = selectedPath;
+
+  function select(path, focus = false, { extend = false, toggle = false, preserve = false } = {}) {
+    if (!preserve) {
+      const previous = selectedPathsRef.current;
+      let next;
+      if (extend) {
+        const anchor = selectionAnchor.current || (previous.has(selectedRef.current) ? selectedRef.current : path);
+        selectionAnchor.current = anchor;
+        const range = fileSearchSelectionRange(navigable, anchor, path);
+        next = new Set(toggle ? [...previous, ...range] : range);
+      } else if (toggle) {
+        next = new Set(previous);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        selectionAnchor.current = path;
+      } else {
+        next = new Set([path]);
+        selectionAnchor.current = path;
+      }
+      selectionDismissed.current = next.size === 0;
+      selectedPathsRef.current = next;
+      setSelectedPaths(next);
+    }
+    selectedRef.current = path;
+    setSelectedPath(path);
+    const row = resultRows.current.get(path);
+    if (focus) row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  useEffect(() => {
+    const remainingSelection = navigable.filter(entry => selectedPathsRef.current.has(entry.path));
+    const next = navigable.some(entry => entry.path === selectedPath) ? selectedPath
+      : fileSearchSelection(remainingSelection, selectedPath, selectionIndex.current)
+        || fileSearchSelection(navigable, selectedPath, selectionIndex.current);
+    setSelectedPaths(previous => {
+      const visible = new Set(navigable.map(entry => entry.path));
+      const retained = new Set([...previous].filter(path => visible.has(path)));
+      if (!selectionDismissed.current && !retained.size && next && (previous.size || next !== selectedPath)) retained.add(next);
+      if (retained.size === previous.size && [...retained].every(path => previous.has(path))) return previous;
+      selectedPathsRef.current = retained;
+      return retained;
+    });
+    const hadResultFocus = resultsList.current?.contains(document.activeElement) || document.activeElement === document.body;
+    if (next !== selectedPath) {
+      setSelectedPath(next);
+      if (hadResultFocus && selectedPath && !document.activeElement?.closest('[data-slot="file-search-directory-divider"]')) {
+        if (next) resultRows.current.get(next)?.focus({ preventScroll: true });
+        else resultsList.current?.focus({ preventScroll: true });
+      }
+    } else if (next && resultsHadFocus.current && document.activeElement === document.body) {
+      resultRows.current.get(next)?.focus({ preventScroll: true });
+    }
+    if (!selectionDismissed.current && !navigable.some(entry => entry.path === selectionAnchor.current)) selectionAnchor.current = next;
+    selectionIndex.current = Math.max(0, navigable.findIndex(entry => entry.path === next));
+  }, [visiblePaths, selectedPath]);
+
+  useEffect(() => {
+    if (!supported) return;
+    let disposed = false;
+    const cleanups = [];
+    for (const name of ["file-preview-selection", "file-preview-closed"]) {
+      listen(name, ({ payload }) => {
+        if (disposed) return;
+        if (name === "file-preview-selection") {
+          if (selectionDismissed.current || !previewOpen.current) return;
+          selectedRef.current = payload;
+          previewSnapshot.current = JSON.stringify([previewPathsRef.current, payload, quickLookShortcutRef.current]);
+          select(payload, false, { preserve: selectedPathsRef.current.size > 1 });
+        }
+        else {
+          previewOpen.current = false;
+          if (!selectionDismissed.current) resultRows.current.get(selectedRef.current)?.focus({ preventScroll: true });
+        }
+      }).then(cleanup => disposed ? cleanup() : cleanups.push(cleanup)).catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      cleanups.forEach(cleanup => cleanup());
+      previewOpen.current = false;
+      void queuePreview("close_search_preview", { release: true }).catch(() => {});
+    };
+  }, [supported]);
+
+  useEffect(() => {
+    if (!previewOpen.current) return;
+    if (!previewPaths.length || !selectedPaths.size) {
+      previewOpen.current = false;
+      void queuePreview("close_search_preview").catch(() => {});
+    } else {
+      const path = selectedPaths.has(selectedPath) && previewPaths.includes(selectedPath)
+        ? selectedPath : previewPaths.find(path => selectedPaths.has(path)) || previewPaths[0];
+      const snapshot = JSON.stringify([previewPaths, path, quickLookShortcut]);
+      if (previewSnapshot.current === snapshot) return;
+      previewSnapshot.current = snapshot;
+      void queuePreview("preview_search_file", { path, paths: previewPaths, updateOnly: true, shortcut: quickLookShortcutBinding(quickLookShortcut) }).catch(() => {});
+    }
+  }, [previewPathsKey, selectedPathsKey, selectedPath, quickLookShortcut]);
+
+  function onResultsKeyDown(event) {
+    if (event.defaultPrevented || event.isComposing || renaming) return;
+    if (event.target.closest("input, textarea, select, [contenteditable=true]")) return;
+    const isRow = event.target.hasAttribute("data-file-result");
+    if (!isRow && event.target !== resultsList.current) return;
+    const entry = navigable.find(entry => entry.path === selectedPath && selectedPaths.has(entry.path)) || navigable.find(entry => selectedPaths.has(entry.path));
+    if (matchesQuickLookShortcut(event, quickLookShortcut)) {
+      event.preventDefault(); event.stopPropagation();
+      if (entry && !entry.isDirectory) void act("preview", entry.path);
+      return;
+    }
+    if (event.altKey) return;
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      if (entry) entry.isDirectory ? navigate(entry.path) : void act("open", entry.path);
+      return;
+    }
+    if (isFileSearchRenameShortcut(event)) {
+      event.preventDefault();
+      if (entry?.isDirectory) navigate(entry.path);
+      else if (entry) startRename(entry);
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      const next = new Set(navigable.map(entry => entry.path));
+      selectionDismissed.current = false;
+      selectedPathsRef.current = next;
+      setSelectedPaths(next);
+      selectionAnchor.current = selectedPath || navigable[0]?.path || null;
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      void actOnSelection("copy-item");
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) return;
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const currentIndex = navigable.findIndex(entry => entry.path === selectedPath);
+      if (event.key === "ArrowUp" && currentIndex === 0 && !event.shiftKey) {
+        searchInput.current?.focus({ preventScroll: true });
+        return;
+      }
+      const index = fileSearchNavigationIndex(event.key, currentIndex, navigable.length);
+      if (index >= 0) select(navigable[index].path, true, { extend: event.shiftKey });
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      if (previewOpen.current) {
+        previewOpen.current = false;
+        void queuePreview("close_search_preview").catch(() => {});
+      } else searchInput.current?.focus({ preventScroll: true });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat) return;
+      const entry = navigable.find(entry => entry.path === selectedPath && selectedPaths.has(entry.path))
+        || navigable.find(entry => selectedPaths.has(entry.path));
+      if (!entry) return;
+      entry.isDirectory ? navigate(entry.path) : void act("open", entry.path);
+    }
+  }
 
   function toggleDirectories() {
     if (directoriesOpen && scrollArea.current?.scrollTop === 0) setDirectoriesOpen(false);
@@ -238,30 +506,136 @@ export function FileSearchView({ search, onNotice }) {
   }
 
   function navigate(path) {
+    setRenaming(null);
+    selectionDismissed.current = false;
+    setSelectedPath(null);
+    setSelectedPaths(new Set());
+    selectedPathsRef.current = new Set();
+    selectionAnchor.current = null;
+    selectionIndex.current = 0;
+    if (previewOpen.current) {
+      previewOpen.current = false;
+      void queuePreview("close_search_preview").catch(() => {});
+    }
     setDirectoriesOpen(true);
     scrollArea.current?.scrollTo({ top: 0, behavior: "instant" });
     return navigateDirectory(path);
   }
 
-  async function act(action, path) {
+  function startRename(entry) {
+    if (!supported || entry.isDirectory || renameSaving.current) return;
+    if (selectedPathsRef.current.size > 1) { onNotice("Select one file to rename."); return; }
+    select(entry.path, true);
+    setRenaming({ entry, value: entry.name, error: "", busy: false, session: ++renameSession.current });
+  }
+
+  function cancelRename() {
+    if (renameSaving.current) return;
+    const path = renaming?.entry.path;
+    setRenaming(null);
+    requestAnimationFrame(() => resultRows.current.get(path)?.focus({ preventScroll: true }));
+  }
+
+  async function submitRename() {
+    if (!renaming || renameSaving.current) return;
     try {
-      if (action === "copy-item") {
+      const name = validateFileSearchRename(renaming.value);
+      if (name === renaming.entry.name) { cancelRename(); return; }
+      renameSaving.current = true;
+      setRenaming(current => ({ ...current, busy: true, error: "" }));
+      const path = await invoke("rename_search_item", { path: renaming.entry.path, name });
+      const entry = { ...renaming.entry, path, name, isHidden: name.startsWith(".") || (renaming.entry.isHidden && !renaming.entry.name.startsWith(".")) };
+      onRenameItem(renaming.entry.path, entry);
+      setRenaming(null);
+      select(path);
+      requestAnimationFrame(() => { resultRows.current.get(path)?.focus({ preventScroll: true }); resultRows.current.get(path)?.scrollIntoView({ block: "nearest" }); });
+      onNotice("File renamed.");
+    } catch (error) {
+      setRenaming(current => current ? { ...current, busy: false, error: error?.message || String(error) } : null);
+      requestAnimationFrame(() => renameInput.current?.focus({ preventScroll: true }));
+    } finally { renameSaving.current = false; }
+  }
+
+  async function act(action, path) {
+    if (action === "trash" && pendingTrash.current.has(path)) return;
+    if (action === "trash") pendingTrash.current.add(path);
+    try {
+      if (action === "rename") {
+        const entry = navigable.find(entry => entry.path === path);
+        if (entry) startRename(entry);
+      } else if (action === "copy-item") {
         await invoke("copy_search_item", { path });
         onNotice("Item copied. Paste it in Finder to copy the file or directory.");
       } else if (action === "trash") {
         await invoke("trash_search_item", { path });
-        await onRefreshDirectory?.();
+        onRemoveItem(path);
         onNotice("Moved to Trash.");
       } else if (action === "open") await invoke("open_search_file", { path });
-      else if (action === "preview") await invoke("preview_search_file", { path });
+      else if (action === "preview") {
+        if (previewBusy.current) return;
+        previewBusy.current = true;
+        select(path, false, { preserve: selectedPathsRef.current.has(path) });
+        if (previewOpen.current && selectedPath === path) {
+          await queuePreview("close_search_preview");
+          previewOpen.current = false;
+        } else {
+          previewOpen.current = true;
+          const paths = selectedPathsRef.current.size > 1
+            ? previewPathsRef.current.filter(path => selectedPathsRef.current.has(path))
+            : navigable.filter(entry => !entry.isDirectory).map(entry => entry.path);
+          previewSnapshot.current = JSON.stringify([paths, path, quickLookShortcut]);
+          await queuePreview("preview_search_file", { path, paths, shortcut: quickLookShortcutBinding(quickLookShortcut) });
+        }
+      }
       else if (action === "reveal") await revealItemInDir(path);
       else {
         await invoke("plugin:clipboard-manager|write_text", { text: path });
         onNotice("File path copied.");
       }
     } catch (error) {
+      if (action === "preview") previewOpen.current = false;
       onNotice(`Could not ${action === "trash" ? "move to Trash" : action === "copy-item" ? "copy item" : action === "copy" ? "copy path" : action === "reveal" ? "show in Finder" : action === "preview" ? "preview file" : "open file"}: ${error?.message || String(error)}. Check that the item still exists and you have permission to access it.`);
+    } finally {
+      if (action === "preview") previewBusy.current = false;
+      pendingTrash.current.delete(path);
     }
+  }
+
+  async function actOnSelection(action) {
+    const paths = navigable.filter(entry => selectedPathsRef.current.has(entry.path)).map(entry => entry.path);
+    if (!paths.length || bulkBusy) return;
+    if (action === "preview") {
+      const entry = navigable.find(entry => selectedPathsRef.current.has(entry.path) && !entry.isDirectory);
+      if (entry) await act("preview", entry.path);
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      if (action === "copy-item") {
+        await invoke("copy_search_item", { paths });
+        onNotice(`${paths.length} items copied. Paste in Finder to copy the files or directories.`);
+      } else if (action === "copy") {
+        await invoke("plugin:clipboard-manager|write_text", { text: paths.join("\n") });
+        onNotice(`${paths.length} file paths copied.`);
+      } else {
+        // Trashing a selected directory also removes its selected descendants.
+        const targets = paths.filter(path => !paths.some(parent => parent !== path && path.startsWith(`${parent}/`)));
+        const outcomes = await Promise.allSettled(targets.map(async path => {
+          if (pendingTrash.current.has(path)) throw new Error("This item is already being moved to Trash.");
+          pendingTrash.current.add(path);
+          try {
+            await invoke("trash_search_item", { path });
+            onRemoveItem(path);
+          } finally { pendingTrash.current.delete(path); }
+        }));
+        const failed = outcomes.filter(outcome => outcome.status === "rejected");
+        const moved = targets.length - failed.length;
+        onNotice(failed.length
+          ? `${moved} moved to Trash; ${failed.length} could not be moved: ${failed[0].reason?.message || String(failed[0].reason)}`
+          : `${moved} items moved to Trash.`);
+      }
+    } catch (error) { onNotice(`Could not ${action === "copy-item" ? "copy items" : "copy file paths"}: ${error?.message || String(error)}`); }
+    finally { setBulkBusy(false); }
   }
 
   function saveExclusions(event) {
@@ -308,7 +682,12 @@ export function FileSearchView({ search, onNotice }) {
               <label className="sr-only" htmlFor="file-search">Search files and folders by name</label>
               <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" aria-hidden="true" />
               <Input ref={searchInput} id="file-search" className="h-8 pl-8" autoFocus value={query} disabled={!supported || !directory || directoryLoading}
-                placeholder="Search by name or pattern, e.g. *.png…" onChange={(event) => onQueryChange(event.target.value)} />
+                onKeyDown={event => {
+                  if (event.key === "ArrowDown" && !event.altKey && !event.metaKey && !event.ctrlKey && navigable.length) {
+                    event.preventDefault();
+                    select(navigable[0].path, true);
+                  }
+                }} placeholder="Search by name or pattern, e.g. *.png…" onChange={(event) => onQueryChange(event.target.value)} />
             </div>
             <Button size="xs" variant={showHidden ? "secondary" : "outline"} aria-pressed={showHidden} disabled={!supported || directoryLoading} onClick={() => onShowHiddenChange(!showHidden)}>
               {showHidden ? <Eye /> : <EyeOff />}Show hidden
@@ -344,46 +723,67 @@ export function FileSearchView({ search, onNotice }) {
             </div>
             {skippedCount > 0 && <p className="mb-2 text-xs text-muted-foreground">{skippedCount} inaccessible items skipped.</p>}
             {error && <p className="mb-3 text-sm text-destructive" role="alert">{error}</p>}
-            <ul aria-label="File search results" aria-busy={loading || directoryLoading}>
-              {!directoryLoading && groupFileSearchEntries(files).map((group, index) => {
-                const showDivider = hasSearch && (index > 0 || group.directory !== directory?.path);
-                const collapsed = showDivider && collapsedDirectories.has(group.directory);
+            <ul ref={resultsList} tabIndex={-1} aria-label="File search results" aria-busy={loading || directoryLoading} onKeyDown={onResultsKeyDown}
+              onFocusCapture={() => { resultsHadFocus.current = true; }}
+              onBlurCapture={event => {
+                if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) resultsHadFocus.current = false;
+              }}>
+              <li className="sr-only">Arrow keys select. Hold Shift to select a range. Command or Control click toggles individual files. Enter renames on macOS; F2 renames on other platforms. Double-click or Command/Control-O opens. {formatShortcut(quickLookShortcut)} toggles Quick Look.</li>
+              {!directoryLoading && groups.map((group, index) => {
+                const collapsed = collapsedDirectories.has(group.directory);
                 const groupId = `file-search-group-${encodeURIComponent(group.entries[0].path)}`;
                 return (
-                  <li key={group.entries[0].path}>
-                    {showDivider && <div data-slot="file-search-directory-divider" className="flex min-w-0 items-center gap-2 pb-1 pt-4 text-[11px] text-muted-foreground">
-                      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-left hover:text-foreground focus-visible:outline-ring" title={group.directory} aria-label={`Files in ${group.directory}`} aria-expanded={!collapsed} aria-controls={groupId} onClick={() => setCollapsedDirectories(previous => {
-                        const next = new Set(previous);
-                        if (next.has(group.directory)) next.delete(group.directory);
-                        else next.add(group.directory);
-                        return next;
-                      })}>
+                  <li key={`${group.directory}:${index}`}>
+                    <div data-slot="file-search-directory-divider" className="sticky top-[var(--file-search-toolbar-height)] z-5 -mx-2 flex min-w-0 items-center gap-2 bg-card px-2 pb-1 pt-4 text-[11px] text-muted-foreground">
+                      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-left hover:text-foreground focus-visible:outline-ring" title={group.directory} aria-label={`Files in ${group.directory}`} aria-expanded={!collapsed} aria-controls={groupId} onClick={event => toggleDirectory(group.directory, event)}>
                         {collapsed ? <ChevronRight className="size-3 shrink-0" aria-hidden="true" /> : <ChevronDown className="size-3 shrink-0" aria-hidden="true" />}
                         <span className="truncate">{group.directory}</span>
                         <span className="shrink-0">({group.entries.length})</span>
                         <span className="min-w-4 flex-1 border-t" aria-hidden="true" />
                       </button>
-                      <Button variant="ghost" size="icon-xs" title="Browse directory" aria-label={`Browse directory ${group.directory}`} onClick={() => navigate(group.directory)}><FolderOpen /></Button>
-                    </div>}
+                      <Button data-result-action="" variant="ghost" size="icon-xs" title="Browse directory" aria-label={`Browse directory ${group.directory}`} onClick={() => navigate(group.directory)}><FolderOpen /></Button>
+                    </div>
                     <ul id={groupId} aria-label={`Files in ${group.directory}`} hidden={collapsed}>
-                    {group.entries.map(result => {
+                    {group.entries.map((result, rowIndex) => {
                       const type = fileSearchTypeForEntry(result);
-                      return <FileSearchContextMenu key={result.path} entry={result} supported={supported} onAction={act}><li className="flex items-center gap-3 border-b py-3">
-                    <button type="button" {...fileDragProps(result)} className={`flex size-8 shrink-0 items-center justify-center rounded focus-visible:outline-ring ${supported && !result.isDirectory ? "cursor-grab select-none active:cursor-grabbing" : ""}`} aria-label={`Open ${result.isDirectory ? "folder" : "file"} ${result.name}`} title={supported && !result.isDirectory ? "Drag to another app, or click to open" : undefined} onClick={() => result.isDirectory ? navigate(result.path) : act("open", result.path)}>
+                      const isSelected = selectedPaths.has(result.path) && renaming?.entry.path !== result.path;
+                      return <FileSearchContextMenu key={result.path} entry={result} supported={supported} onAction={act}
+                        selectionCount={selectedPaths.has(result.path) ? selectedPaths.size : 1}
+                        onSelectionAction={actOnSelection} selectionBusy={bulkBusy}
+                        canPreviewSelection={navigable.some(entry => selectedPaths.has(entry.path) && !entry.isDirectory)}><li {...fileDragProps(result)} ref={element => { if (element) resultRows.current.set(result.path, element); else resultRows.current.delete(result.path); }}
+                        data-file-result="" style={{ scrollMarginTop: "calc(var(--file-search-toolbar-height) + 3rem + 8px)" }} tabIndex={selectedPath === result.path ? 0 : -1}
+                        aria-current={selectedPath === result.path ? "true" : undefined}
+                        data-selected={isSelected ? "true" : "false"}
+                        onContextMenuCapture={() => select(result.path, false, { preserve: selectedPathsRef.current.has(result.path) })}
+                        aria-label={`${result.name}${isSelected ? ", selected" : ""}`}
+                        onFocus={event => { if (event.target === event.currentTarget) setSelectedPath(result.path); }}
+                        onMouseDown={event => { if (event.shiftKey && !event.target.closest("[data-result-action]")) event.preventDefault(); }}
+                        onClick={event => { if (!event.target.closest("[data-result-action]")) select(result.path, true, { extend: event.shiftKey, toggle: event.metaKey || event.ctrlKey }); }}
+                        onDoubleClick={event => { if (!event.target.closest("[data-result-action]")) result.isDirectory ? navigate(result.path) : void act("open", result.path); }}
+                        className={`-mx-2 flex select-none items-center gap-3 border-b px-2 py-3 ${isSelected ? `rounded text-blue-950 outline-none dark:text-blue-50 ${rowIndex % 2 ? "bg-blue-500/20 dark:bg-blue-500/25" : "bg-blue-500/15 dark:bg-blue-500/20"}` : `outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:-outline-offset-2 focus-visible:outline-dashed dark:focus-visible:outline-blue-400 ${rowIndex % 2 ? "bg-muted/25" : ""}`}`}>
+                    <button type="button" className={`flex size-8 shrink-0 items-center justify-center rounded focus-visible:outline-ring ${supported ? "cursor-grab select-none active:cursor-grabbing" : ""}`} tabIndex={-1} aria-label={`Select ${result.name}`} title={supported ? "Drag selected items to another app, or double click to open" : undefined}>
                       {type?.icon === "image" ? <FileSearchImagePreview entry={result} /> : <FileSearchFileIcon entry={result} />}
                     </button>
                     <div className="min-w-0 flex-1">
-                      <button type="button" {...fileDragProps(result)} className={`max-w-full truncate text-left text-sm font-medium hover:underline focus-visible:outline-ring ${supported && !result.isDirectory ? "cursor-grab select-none active:cursor-grabbing" : ""}`} onClick={() => result.isDirectory ? navigate(result.path) : act("open", result.path)} title={result.path}>{result.name}</button>
-                      <p className="truncate text-xs text-muted-foreground" title={result.path}>{result.path}</p>
-                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                      {renaming?.entry.path === result.path ? <div data-result-action="" className="h-[18px]">
+                        <Input ref={renameInput} aria-label={`Rename ${result.name}`} aria-invalid={Boolean(renaming.error)} aria-describedby={renaming.error ? "file-rename-error" : undefined} className="block h-full rounded-sm px-1 py-0 text-sm leading-tight" value={renaming.value} disabled={renaming.busy}
+                          onChange={event => setRenaming(current => ({ ...current, value: event.target.value, error: "" }))}
+                          onBlur={() => { if (!renameSaving.current) setRenaming(null); }}
+                          onKeyDown={event => {
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); void submitRename(); }
+                            else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
+                          }} />
+                      </div> : <button type="button" tabIndex={-1} className={`block h-[18px] max-w-full truncate text-left text-sm leading-[18px] font-medium hover:underline focus-visible:outline-ring ${supported ? "cursor-grab select-none active:cursor-grabbing" : ""}`} title={result.path}>{result.name}</button>}
+                      <div className={`mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] leading-tight ${isSelected ? "text-blue-800/80 dark:text-blue-200/80" : "text-muted-foreground"}`}>
                         <span>Created: <time dateTime={result.createdAt == null ? undefined : new Date(result.createdAt).toISOString()}>{formatFileSearchTimestamp(result.createdAt)}</time></span>
                         <span>Modified: <time dateTime={result.modifiedAt == null ? undefined : new Date(result.modifiedAt).toISOString()}>{formatFileSearchTimestamp(result.modifiedAt)}</time></span>
                       </div>
+                      {renaming?.entry.path === result.path && renaming.error && <p id="file-rename-error" className="mt-1 text-xs text-destructive" role="alert">{renaming.error}</p>}
                     </div>
-                    <Button variant="outline" size="xs" onClick={() => act("open", result.path)} aria-label={`Open ${result.name}`}>Open</Button>
-                    {supported && !result.isDirectory && <Button variant="ghost" size="icon-xs" title="Quick Look" aria-label={`Quick Look: ${result.name}`} onClick={() => act("preview", result.path)}><Eye /></Button>}
-                    <Button variant="ghost" size="icon-xs" title="Reveal in Finder" aria-label={`Reveal ${result.name} in Finder`} onClick={() => act("reveal", result.path)}><FolderOpen /></Button>
-                    <Button variant="ghost" size="icon-xs" title="Copy full path" aria-label={`Copy path for ${result.name}`} onClick={() => act("copy", result.path)}><Copy /></Button>
+                    <Button data-result-action="" variant="outline" size="xs" onClick={() => result.isDirectory ? navigate(result.path) : act("open", result.path)} aria-label={`Open ${result.name}`}>Open</Button>
+                    {supported && !result.isDirectory && <Button data-result-action="" variant="ghost" size="icon-xs" title="Quick Look" aria-label={`Quick Look: ${result.name}`} onClick={() => act("preview", result.path)}><Eye /></Button>}
+                    <Button data-result-action="" variant="ghost" size="icon-xs" title="Reveal in Finder" aria-label={`Reveal ${result.name} in Finder`} onClick={() => act("reveal", result.path)}><FolderOpen /></Button>
+                    <Button data-result-action="" variant="ghost" size="icon-xs" title="Copy full path" aria-label={`Copy path for ${result.name}`} onClick={() => act("copy", result.path)}><Copy /></Button>
                       </li></FileSearchContextMenu>;
                     })}
                     </ul>

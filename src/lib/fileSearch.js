@@ -125,6 +125,11 @@ export function supportsFileSearch(
   return desktop && /mac/i.test(platform);
 }
 
+// A wildcard-only filename means "any name", just like the empty field.
+export function normalizeFileSearchQuery(query) {
+  return /^\*+$/.test(query.trim()) ? "" : query;
+}
+
 export const emptyFileSearch = () => ({ results: [], truncated: false, loading: false, error: "", searched: false, scannedCount: 0, skippedCount: 0, cancelled: false });
 
 export function fileSearchDateBounds(from, to) {
@@ -157,16 +162,70 @@ export function timelineDateRange([from, to], { min, max }) {
   return { from: timelineDayDate(from), to: timelineDayDate(to) };
 }
 
+export function removeFileSearchEntries(entries, path) {
+  const prefix = `${path.replace(/\/$/, "")}/`;
+  return entries.filter(entry => entry.path !== path && !entry.path.startsWith(prefix));
+}
+
+export function replaceFileSearchEntry(entries, path, replacement) {
+  const seen = new Set();
+  return entries.map(entry => entry.path === path ? replacement : entry).filter(entry => {
+    if (seen.has(entry.path)) return false;
+    seen.add(entry.path);
+    return true;
+  });
+}
+
+export function validateFileSearchRename(name) {
+  if (!name.trim() || [".", ".."].includes(name) || /[/\x00-\x1f\x7f]/.test(name)) throw new Error("Enter a filename without slashes or control characters.");
+  return name;
+}
+
+export function fileSearchRenameSelectionEnd(name) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? dot : name.length;
+}
+
+export function fileSearchSelection(entries, selectedPath, previousIndex = 0) {
+  if (entries.some(entry => entry.path === selectedPath)) return selectedPath;
+  return entries[Math.max(0, Math.min(previousIndex, entries.length - 1))]?.path ?? null;
+}
+
+export function fileSearchSelectionRange(entries, anchorPath, targetPath) {
+  const target = entries.findIndex(entry => entry.path === targetPath);
+  if (target < 0) return [];
+  const found = entries.findIndex(entry => entry.path === anchorPath);
+  const anchor = found < 0 ? target : found;
+  return entries.slice(Math.min(anchor, target), Math.max(anchor, target) + 1).map(entry => entry.path);
+}
+
+export function fileSearchNavigationIndex(key, index, length) {
+  if (!length) return -1;
+  if (key === "Home") return 0;
+  if (key === "End") return length - 1;
+  return Math.max(0, Math.min(length - 1, index + (key === "ArrowUp" ? -1 : 1)));
+}
+
 // Invalidate synchronously on input, including before the next debounce starts.
 export function createFileSearchController(search, publish, { schedule = setTimeout, cancel = clearTimeout } = {}) {
   let generation = 0;
   let timer;
   let running;
   let latest = emptyFileSearch();
-  const emit = (state) => { latest = state; publish(state); };
+  const removed = new Set();
+  const replacements = new Map();
+  const emit = (state) => {
+    for (const [path, replacement] of replacements) state = { ...state, results: replaceFileSearchEntry(state.results, path, replacement) };
+    for (const path of removed) state = { ...state, results: removeFileSearchEntries(state.results, path) };
+    latest = state;
+    publish(state);
+  };
   return {
     setQuery(query, options = {}) {
+      query = normalizeFileSearchQuery(query);
       const current = ++generation;
+      removed.clear();
+      replacements.clear();
       cancel(timer);
       running?.abort();
       const active = Boolean(query.trim() || options.dateAfter != null || options.dateBefore != null || selectedFileSearchTypes(options.fileTypes ?? options.fileType).length);
@@ -186,6 +245,14 @@ export function createFileSearchController(search, publish, { schedule = setTime
           if (running === request) running = null;
         }
       }, 300);
+    },
+    remove(path) {
+      removed.add(path);
+      emit(latest);
+    },
+    rename(path, entry) {
+      replacements.set(path, entry);
+      emit(latest);
     },
     stop() {
       generation += 1;

@@ -25,3 +25,16 @@ test("native directory drops target only the favorites bar at Retina scale", () 
   assert.equal(isDirectoryFavoriteDrop(null, rect, 2), false);
   assert.equal(isDirectoryFavoriteDrop({x: 400, y: 80}, rect, 0), false);
 });
+
+test("macOS native drop points stay logical and account for the workspace bottom tab bar", async () => {
+  const { directoryFavoriteDropPoint: point } = await import("./directoryFavorites.js");
+  const rect = { left: 100, right: 500, top: 60, bottom: 100 };
+  const mac = { platform: "MacIntel", scale: 2, windowHeight: 900, viewportHeight: 875 };
+  assert.deepEqual(point({ x: 200, y: 55 }, mac), { x: 200, y: 80 });
+  assert.equal(isDirectoryFavoriteDrop(point({ x: 200, y: 55 }, mac), rect), true);
+  assert.equal(isDirectoryFavoriteDrop(point({ x: 200, y: 200 }, mac), rect), false);
+  assert.deepEqual(point({ x: 200, y: 80 }, { ...mac, windowHeight: 875 }), { x: 200, y: 80 });
+  assert.deepEqual(point({ x: 400, y: 160 }, { platform: "Win32", scale: 2 }), { x: 200, y: 80 });
+  assert.equal(point(null, mac), null);
+  assert.equal(point({ x: NaN, y: 0 }, mac), null);
+});

@@ -1,7 +1,7 @@
 //! File drag source for the workspace. Native objects never leave the main thread.
 use std::{
     cell::{Cell, RefCell},
-    path::Path,
+    path::{Path, PathBuf},
     ptr::NonNull,
 };
 
@@ -13,8 +13,9 @@ use objc2::{
     AllocAnyThread, DefinedClass, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource,
-    NSEvent, NSEventMask, NSEventType, NSPasteboardWriting, NSWindow, NSWorkspace,
+    NSDragOperation, NSDraggingContext, NSDraggingFormation, NSDraggingItem, NSDraggingSession,
+    NSDraggingSource, NSEvent, NSEventMask, NSEventType, NSPasteboardWriting, NSWindow,
+    NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -108,7 +109,11 @@ define_class!(
     }
 );
 
-pub fn start(window: &NSWindow, path: &Path, on_end: impl Fn() + 'static) -> Result<bool, String> {
+pub fn start(
+    window: &NSWindow,
+    paths: &[PathBuf],
+    on_end: impl Fn() + 'static,
+) -> Result<bool, String> {
     let mtm = MainThreadMarker::new().ok_or("File dragging requires the main thread.")?;
     if SOURCE.with(|source| {
         source
@@ -132,30 +137,32 @@ pub fn start(window: &NSWindow, path: &Path, on_end: impl Fn() + 'static) -> Res
     let view = window
         .contentView()
         .ok_or("The workspace view is unavailable.")?;
-    let item = file_drag_item(path)?;
-    let path = path.to_str().ok_or("The file path is not valid UTF-8.")?;
-    #[allow(deprecated)]
-    let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
-    // AppKit computes the cursor offset from the initiating event. Anchor the
-    // image to that event in view-local points, so IPC latency cannot make it
-    // jump away from the cursor. DOM pixels and screen coordinates differ.
+    let items = file_drag_items(paths)?;
+    // Keep every file as its own native dragging item so receiving apps get
+    // all file URLs in one session, with AppKit's standard stacked preview.
     let point = view.convertPoint_fromView(event.locationInWindow(), None);
-    unsafe {
-        item.setDraggingFrame_contents(
-            NSRect::new(
-                NSPoint::new(point.x - 16.0, point.y - 16.0),
-                NSSize::new(32.0, 32.0),
-            ),
-            Some(&icon),
-        )
-    };
+    for (index, (item, path)) in items.iter().zip(paths).enumerate() {
+        let path = path.to_str().ok_or("The file path is not valid UTF-8.")?;
+        #[allow(deprecated)]
+        let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
+        let offset = index.min(3) as f64 * 3.0;
+        unsafe {
+            item.setDraggingFrame_contents(
+                NSRect::new(
+                    NSPoint::new(point.x - 16.0 + offset, point.y - 16.0 + offset),
+                    NSSize::new(32.0, 32.0),
+                ),
+                Some(&icon),
+            )
+        };
+    }
     let allocated = FileDragSource::alloc(mtm).set_ivars(SourceIvars {
         active: Cell::new(true),
         on_end: Box::new(on_end),
     });
     let source: Retained<FileDragSource> = unsafe { msg_send![super(allocated), init] };
     SOURCE.with(|active| *active.borrow_mut() = Some(source.clone()));
-    let items = NSArray::from_retained_slice(&[item]);
+    let items = NSArray::from_retained_slice(&items);
     let source_ref: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(&*source);
     // AppKit may refuse a session. Accept a nullable result rather than
     // assuming the non-null return in the generated binding always holds.
@@ -166,8 +173,16 @@ pub fn start(window: &NSWindow, path: &Path, on_end: impl Fn() + 'static) -> Res
         source.ivars().active.set(false);
         return Err("macOS could not start the file drag. Try again.".into());
     };
+    session.setDraggingFormation(NSDraggingFormation::Pile);
     session.setAnimatesToStartingPositionsOnCancelOrFail(true);
     Ok(true)
+}
+
+fn file_drag_items(paths: &[PathBuf]) -> Result<Vec<Retained<NSDraggingItem>>, String> {
+    if paths.is_empty() {
+        return Err("Choose at least one item to drag.".into());
+    }
+    paths.iter().map(|path| file_drag_item(path)).collect()
 }
 
 fn file_drag_item(path: &Path) -> Result<Retained<NSDraggingItem>, String> {
@@ -194,6 +209,44 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn group_drag_contains_a_separate_file_url_for_every_selected_item() {
+        let _ = <FileDragSource as objc2::ClassType>::class();
+        let fixture = Fixture(
+            std::env::temp_dir().join(format!(
+                "station-group-drag-test-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            )),
+        );
+        std::fs::create_dir(&fixture.0).unwrap();
+        let paths: Vec<_> = ["a.mov", "b.txt", "über #50%.pdf", "d.png", "e.txt"]
+            .iter()
+            .map(|name| {
+                let path = fixture.0.join(name);
+                std::fs::write(&path, "native group drag fixture").unwrap();
+                path
+            })
+            .collect();
+        let items = file_drag_items(&paths).unwrap();
+        assert_eq!(items.len(), paths.len());
+        for (item, path) in items.iter().zip(&paths) {
+            let url = item.item().downcast::<NSURL>().unwrap();
+            assert!(url.isFileURL());
+            // NSURL normalizes Unicode; compare the referenced file identity.
+            assert_eq!(
+                std::fs::metadata(url.path().unwrap().to_string())
+                    .unwrap()
+                    .ino(),
+                path.metadata().unwrap().ino()
+            );
+        }
+        assert!(file_drag_items(&[]).is_err());
     }
 
     #[test]

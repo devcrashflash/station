@@ -137,6 +137,44 @@
     }
 }
 
+/* Adjacent selected files share an outline without changing row dimensions.
+   Directory groups have separate lists, so outlines stop at each divider. */
+[data-file-result][data-selected="true"] {
+  position: relative;
+  border-bottom-color: transparent;
+}
+
+[data-file-result][data-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid var(--color-blue-500);
+  border-radius: inherit;
+}
+
+.dark [data-file-result][data-selected="true"]::after {
+  border-color: var(--color-blue-400);
+}
+
+[data-file-result][data-selected="true"]:has(+ [data-file-result][data-selected="true"]) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+[data-file-result][data-selected="true"]:has(+ [data-file-result][data-selected="true"])::after {
+  border-bottom-width: 0;
+}
+
+[data-file-result][data-selected="true"] + [data-file-result][data-selected="true"] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+[data-file-result][data-selected="true"] + [data-file-result][data-selected="true"]::after {
+  border-top-width: 0;
+}
+
 body.quick-capture-window,
 body.quick-capture-window #root {
   background: transparent;

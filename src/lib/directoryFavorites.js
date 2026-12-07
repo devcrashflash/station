@@ -24,6 +24,15 @@ export function directoryDropPaths(transfer) {
   }
   return normalizeDirectoryFavorites(paths);
 }
+// Wry's macOS drop coordinates are Cocoa logical points, despite the event's
+// PhysicalPosition type. Its Y origin also includes the child webview's bottom
+// inset (the workspace tab bar). Other platforms supply physical pixels.
+export function directoryFavoriteDropPoint(position, { platform = "", scale = 1, windowHeight = 0, viewportHeight = 0 } = {}) {
+  if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(scale) || scale <= 0) return null;
+  if (/mac/i.test(platform)) return { x: position.x, y: position.y + Math.max(0, windowHeight - viewportHeight) };
+  return { x: position.x / scale, y: position.y / scale };
+}
+
 export function isDirectoryFavoriteDrop(position, rect, scale = 1) {
   if (!position || !rect || !Number.isFinite(scale) || scale <= 0) return false;
   const x = position.x / scale, y = position.y / scale;

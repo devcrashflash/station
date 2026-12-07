@@ -132,3 +132,17 @@ test("unmount removes gesture listeners and ignores errors from an in-flight dra
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.errors, []);
 });
+
+test("one drag carries the entire captured selection and suppresses its trailing click", () => {
+  const f = fixture();
+  const paths = ["/tmp/a.mov", "/tmp/b.txt", "/tmp/c.pdf", "/tmp/d.png", "/tmp/e.txt"];
+  const payload = { path: paths[2], paths };
+  const source = {};
+  f.controller.pointerDown({ button: 0, pointerType: "mouse", isPrimary: true, pointerId: 1, clientX: 10, clientY: 10, currentTarget: source }, payload);
+  f.dispatch("pointermove");
+  f.dispatch("pointermove", { clientX: 50 });
+  assert.deepEqual(f.calls, [payload]);
+  assert.equal(f.calls[0].paths.length, 5);
+  assert.equal(f.click({ currentTarget: source }).prevented, true);
+  f.controller.dispose();
+});

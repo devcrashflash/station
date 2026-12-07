@@ -5,7 +5,7 @@ import { createFileSearchPreviewLoader, fileSearchIcons } from "@/lib/fileSearch
 const loadPreview = createFileSearchPreviewLoader((path) => api.fileSearchThumbnail({ path }));
 
 export function FileSearchFileIcon({ entry, compact = false }) {
-  const source = fileSearchIcons.peek(entry);
+  const source = entry.iconSource || fileSearchIcons.peek(entry);
   const [failed, setFailed] = useState(null);
   const size = compact ? 12 : 32;
   return <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden ${compact ? "size-3" : "size-8"}`} aria-hidden="true" data-slot="native-file-icon">

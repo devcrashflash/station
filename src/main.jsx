@@ -52,7 +52,7 @@ function RootErrorFallback({ error, reset }) {
   );
 }
 
-const surfaceElement = ReadmeFeatureShowcase && ["terminal", "terminal-command", "review"].includes(readmeShowcase) ? (
+const surfaceElement = ReadmeFeatureShowcase && ["terminal", "terminal-command", "review", "file-search"].includes(readmeShowcase) ? (
   <ReadmeFeatureShowcase view={readmeShowcase} />
 ) : isQuickCapture ? <QuickCapture /> : surface === "tab-bar" ? (
   <>

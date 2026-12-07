@@ -299,12 +299,19 @@ try {
   await delay(450);
   await screenshot(join(OUTPUT_DIR, "station-connections.png"));
 
-  for (const showcase of ["terminal", "review"]) {
+  for (const showcase of ["terminal", "review", "file-search"]) {
     const showcaseUrl = new URL(DEMO_URL);
     showcaseUrl.searchParams.set("demo", "readme");
     showcaseUrl.searchParams.set("showcase", showcase);
     await command("Page.navigate", { url: showcaseUrl.toString() });
     await delay(900);
+    if (showcase === "file-search") {
+      await evaluate(`(() => {
+        document.querySelector('[data-file-result] button[title="/Users/demo/Documents/Launchpad/Design/launch-cover.png"]').click();
+        document.querySelector('[data-file-result] button[title="/Users/demo/Documents/Launchpad/Design/launch-logo.ai"]').dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      })()`);
+      await delay(120);
+    }
     await screenshot(join(OUTPUT_DIR, `station-${showcase}.png`));
   }
 

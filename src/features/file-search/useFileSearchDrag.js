@@ -3,13 +3,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createFileSearchDragController, FILE_SEARCH_DRAG_ENDED_EVENT } from "@/lib/fileSearchDrag";
 
-export function useFileSearchDrag(supported, onNotice) {
+export function useFileSearchDrag(supported, onNotice, selection = {}) {
   const controller = useRef(null);
+  const selected = useRef(selection);
+  selected.current = selection;
   const notice = useRef(onNotice);
   notice.current = onNotice;
   useEffect(() => {
     if (!supported) return;
-    const current = createFileSearchDragController((path) => invoke("drag_search_file", { path }), {
+    const current = createFileSearchDragController(({ path, paths }) => {
+      selected.current.onStart?.(path);
+      return invoke("drag_search_file", { path, paths });
+    }, {
       onError: (error) => notice.current?.(`Could not drag file: ${error?.message || String(error)}`),
     });
     let disposed = false;
@@ -30,9 +35,15 @@ export function useFileSearchDrag(supported, onNotice) {
     };
   }, [supported]);
 
-  return (entry) => supported && !entry.isDirectory ? {
+  return (entry) => supported ? {
     draggable: false,
-    onPointerDown: (event) => controller.current?.pointerDown(event, entry.path),
+    onPointerDown: (event) => {
+      if (event.target.closest?.("[data-result-action]")) return;
+      controller.current?.pointerDown(event, {
+        path: entry.path,
+        paths: selected.current.getPaths?.(entry) || [entry.path],
+      });
+    },
     onClickCapture: (event) => controller.current?.captureClick(event),
     onDragStart: (event) => event.preventDefault(),
   } : {};

@@ -11,6 +11,28 @@ use std::{
 
 const RESULT_LIMIT: usize = 200;
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewShortcut {
+    pub key_code: u16,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+impl Default for PreviewShortcut {
+    fn default() -> Self {
+        Self {
+            key_code: 49,
+            control: false,
+            alt: false,
+            shift: false,
+            meta: false,
+        }
+    }
+}
+
 #[tauri::command]
 pub fn open_search_file(
     app: tauri::AppHandle,
@@ -54,17 +76,39 @@ pub async fn preview_search_file(
     app: tauri::AppHandle,
     webview: tauri::Webview,
     path: String,
+    paths: Option<Vec<String>>,
+    update_only: Option<bool>,
+    shortcut: Option<PreviewShortcut>,
 ) -> Result<(), String> {
     if webview.label() != "main-content" {
         return Err("File Search actions are only available in the main workspace.".into());
     }
     #[cfg(target_os = "macos")]
     {
-        let path = tauri::async_runtime::spawn_blocking(move || validate_search_file_path(&path))
-            .await
-            .map_err(|error| error.to_string())??;
+        let (paths, index) = tauri::async_runtime::spawn_blocking(move || {
+            validate_search_file_path(&path)?;
+            let selected = PathBuf::from(&path);
+            // Validate the selected item strictly; omit neighbors that disappeared.
+            let mut items: Vec<PathBuf> = paths
+                .unwrap_or_else(|| vec![path])
+                .iter()
+                .filter_map(|path| {
+                    validate_search_file_path(path)
+                        .ok()
+                        .map(|_| PathBuf::from(path))
+                })
+                .collect();
+            if !items.contains(&selected) {
+                items.push(selected.clone());
+            }
+            let index = items.iter().position(|path| path == &selected).unwrap_or(0);
+            Ok::<_, String>((items, index))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
         let window = webview.window();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let app_handle = app.clone();
         app.run_on_main_thread(move || {
             let result = (|| {
                 let pointer = window.ns_window().map_err(|error| error.to_string())?;
@@ -72,7 +116,14 @@ pub async fn preview_search_file(
                 // to AppKit's main thread and keeps the owning window handle.
                 let window = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
                     .ok_or("The workspace window is unavailable.")?;
-                crate::native_file_preview::show(window, &path)
+                crate::native_file_preview::show(
+                    window,
+                    &paths,
+                    index,
+                    app_handle,
+                    update_only.unwrap_or(false),
+                    shortcut.unwrap_or_default(),
+                )
             })();
             let _ = sender.send(result);
         })
@@ -85,8 +136,37 @@ pub async fn preview_search_file(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, path);
+        let _ = (app, path, paths, update_only, shortcut);
         Err("Quick Look requires macOS.".into())
+    }
+}
+
+#[tauri::command]
+pub async fn close_search_preview(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    release: Option<bool>,
+) -> Result<(), String> {
+    if webview.label() != "main-content" {
+        return Err("File Search actions are only available in the main workspace.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let window = webview.window();
+        app.run_on_main_thread(move || {
+            if let Ok(pointer) = window.ns_window() {
+                if let Some(window) = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
+                {
+                    let _ = crate::native_file_preview::close(window, release.unwrap_or(false));
+                }
+            }
+        })
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, release);
+        Ok(())
     }
 }
 
@@ -95,6 +175,7 @@ pub async fn drag_search_file(
     app: tauri::AppHandle,
     webview: tauri::Webview,
     path: String,
+    paths: Option<Vec<String>>,
 ) -> Result<bool, String> {
     if webview.label() != "main-content" {
         return Err("File Search actions are only available in the main workspace.".into());
@@ -102,9 +183,11 @@ pub async fn drag_search_file(
     #[cfg(target_os = "macos")]
     {
         use tauri::Emitter;
-        let path = tauri::async_runtime::spawn_blocking(move || validate_search_file_path(&path))
-            .await
-            .map_err(|error| error.to_string())??;
+        let paths = tauri::async_runtime::spawn_blocking(move || {
+            crate::file_search_actions::item_paths(paths.unwrap_or_else(|| vec![path]))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
         let window = webview.window();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         app.run_on_main_thread(move || {
@@ -114,7 +197,7 @@ pub async fn drag_search_file(
                 // main thread while the owning window handle remains alive.
                 let window = unsafe { pointer.cast::<objc2_app_kit::NSWindow>().as_ref() }
                     .ok_or("The workspace window is unavailable.")?;
-                crate::native_file_drag::start(window, &path, move || {
+                crate::native_file_drag::start(window, &paths, move || {
                     let _ = webview.emit_to(webview.label(), "file-search-drag-ended", ());
                 })
             })();
@@ -129,7 +212,7 @@ pub async fn drag_search_file(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, path);
+        let _ = (app, path, paths);
         Err("File dragging requires macOS.".into())
     }
 }

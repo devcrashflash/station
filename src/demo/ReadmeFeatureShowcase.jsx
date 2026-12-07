@@ -1,5 +1,6 @@
 import { Bot, CheckCircle2, GitPullRequest, Sparkles } from "lucide-react";
 
+import { ReadmeFileSearchShowcase } from "./ReadmeFileSearchShowcase";
 import { ReviewDiff } from "@/features/pull-requests/ReviewDiff";
 
 const REVIEW_DIFF = `diff --git a/src/checkout/CheckoutFlow.jsx b/src/checkout/CheckoutFlow.jsx
@@ -64,6 +65,7 @@ const TERMINAL_PANES = [
 ];
 
 export function ReadmeFeatureShowcase({ view }) {
+  if (view === "file-search") return <ReadmeFileSearchShowcase />;
   if (view === "terminal" || view === "terminal-command") {
     return <TerminalShowcase commandRunning={view === "terminal-command"} />;
   }

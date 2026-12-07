@@ -386,3 +386,178 @@ test("directory accordion groups preserve result order and separate repeated dir
   assert.deepEqual(groups.flatMap(group => group.entries), entries);
   assert.deepEqual(groupFileSearchEntries([]), []);
 });
+
+test("removal filters streamed and final results without restarting or cancelling the search", async () => {
+  let progress, finish, requestSignal, calls = 0, task;
+  const states = [];
+  const controller = createFileSearchController((query, options, onProgress, signal) => {
+    calls++;
+    progress = onProgress;
+    requestSignal = signal;
+    return new Promise(resolve => { finish = resolve; });
+  }, state => states.push(state), { schedule: callback => { task = callback; }, cancel() {} });
+  controller.setQuery("file");
+  const running = task();
+  const entries = [{ path: "/a/file" }, { path: "/a/file2" }, { path: "/b/file" }];
+  progress({ results: entries, scannedCount: 90, skippedCount: 2, truncated: true });
+  controller.remove("/a/file");
+  assert.deepEqual(states.at(-1).results, entries.slice(1));
+  assert.equal(states.at(-1).loading, true);
+  assert.equal(states.at(-1).scannedCount, 90);
+  assert.equal(states.at(-1).skippedCount, 2);
+  assert.equal(states.at(-1).truncated, true);
+  assert.equal(requestSignal.aborted, false);
+  progress({ results: entries, scannedCount: 100 });
+  assert.deepEqual(states.at(-1).results, entries.slice(1));
+  finish({ results: entries, scannedCount: 105 });
+  await running;
+  assert.deepEqual(states.at(-1).results, entries.slice(1));
+  assert.equal(calls, 1);
+  controller.remove("/b");
+  assert.deepEqual(states.at(-1).results, [entries[1]]);
+  assert.equal(states.at(-1).loading, false);
+  assert.equal(states.at(-1).scannedCount, 105);
+  controller.setQuery("file");
+  const again = task();
+  finish({ results: entries });
+  await again;
+  assert.deepEqual(states.at(-1).results, entries);
+});
+
+test("removing directories respects path boundaries", async () => {
+  const { removeFileSearchEntries } = await import("./fileSearch.js");
+  const entries = ["/a", "/a/file", "/a/sub/file", "/ab/file"].map(path => ({ path }));
+  assert.deepEqual(removeFileSearchEntries(entries, "/a"), [entries[3]]);
+});
+
+test("selection survives sorting and streaming and falls back to the next or previous neighbor", async () => {
+  const { fileSearchSelection } = await import("./fileSearch.js");
+  const entries = ["a", "b", "c"].map(path => ({ path }));
+  assert.equal(fileSearchSelection(entries.toReversed(), "b", 1), "b");
+  assert.equal(fileSearchSelection([...entries, { path: "d" }], "b", 1), "b");
+  assert.equal(fileSearchSelection([entries[0], entries[2]], "b", 1), "c");
+  assert.equal(fileSearchSelection(entries.slice(0, 2), "c", 2), "b");
+  assert.equal(fileSearchSelection([], "c", 2), null);
+});
+
+test("keyboard navigation follows visible order and stops at boundaries", async () => {
+  const { fileSearchNavigationIndex: move } = await import("./fileSearch.js");
+  assert.equal(move("ArrowDown", -1, 3), 0);
+  assert.equal(move("ArrowUp", 0, 3), 0);
+  assert.equal(move("ArrowDown", 2, 3), 2);
+  assert.equal(move("ArrowUp", 2, 3), 1);
+  assert.equal(move("ArrowDown", 0, 3), 1);
+  assert.equal(move("Home", 2, 3), 0);
+  assert.equal(move("End", 0, 3), 2);
+  assert.equal(move("ArrowDown", 0, 0), -1);
+});
+
+test("Shift selection ranges expand, shrink, and reverse around a fixed anchor", async () => {
+  const { fileSearchSelectionRange: range } = await import("./fileSearch.js");
+  const entries = ["a", "b", "c", "d", "e"].map(path => ({ path }));
+  assert.deepEqual(range(entries, "b", "e"), ["b", "c", "d", "e"]);
+  assert.deepEqual(range(entries, "b", "c"), ["b", "c"]);
+  assert.deepEqual(range(entries, "d", "b"), ["b", "c", "d"]);
+  assert.deepEqual(range(entries, "b", "a"), ["a", "b"]);
+  assert.deepEqual(range(entries, "b", "b"), ["b"]);
+});
+
+test("Shift selection uses displayed order, skips collapsed entries, and handles a missing anchor", async () => {
+  const { fileSearchSelectionRange: range } = await import("./fileSearch.js");
+  const entries = ["e", "c", "a"].map(path => ({ path }));
+  assert.deepEqual(range(entries, "e", "a"), ["e", "c", "a"]);
+  assert.deepEqual(range(entries, "gone", "c"), ["c"]);
+  assert.deepEqual(range(entries, "c", "gone"), []);
+  assert.deepEqual(range([], "c", "a"), []);
+});
+
+test("wildcard-only input behaves like an empty filename without scheduling a search", async () => {
+  const { normalizeFileSearchQuery } = await import("./fileSearch.js");
+  const f = fixture();
+  for (const query of ["", " ", "*", " * ", "***"]) {
+    f.controller.setQuery(query);
+    assert.deepEqual(await f.tick(), []);
+    assert.equal(f.states.at(-1).loading, false);
+    assert.equal(f.states.at(-1).searched, false);
+  }
+  assert.deepEqual(f.pending, []);
+  assert.equal(normalizeFileSearchQuery(" * "), "");
+  assert.equal(normalizeFileSearchQuery("*.png"), "*.png");
+  assert.equal(normalizeFileSearchQuery("résumé*"), "résumé*");
+  f.controller.setQuery("*.png");
+  const callbacks = await f.tick();
+  assert.equal(f.pending[0].query, "*.png");
+  f.pending[0].resolve({ results: [] });
+  await Promise.all(callbacks);
+});
+
+test("changing an active search to a bare wildcard cancels it and rejects stale results", async () => {
+  let task, progress, finish, signal;
+  const states = [];
+  const controller = createFileSearchController((query, options, onProgress, requestSignal) => {
+    progress = onProgress;
+    signal = requestSignal;
+    return new Promise(resolve => { finish = resolve; });
+  }, state => states.push(state), { schedule: callback => { task = callback; }, cancel() {} });
+  controller.setQuery("*.png");
+  const running = task();
+  progress({ results: [{ path: "/test/a.png" }] });
+  controller.setQuery("*");
+  assert.equal(signal.aborted, true);
+  progress({ results: [{ path: "/test/stale.png" }] });
+  finish({ results: [{ path: "/test/stale.png" }] });
+  await running;
+  assert.deepEqual(states.at(-1).results, []);
+  assert.equal(states.at(-1).loading, false);
+  assert.equal(states.at(-1).searched, false);
+});
+
+test("a bare wildcard keeps date and file type filters working like an empty filename", async () => {
+  const f = fixture();
+  for (const options of [{ dateAfter: 0 }, { fileTypes: ["images"] }]) {
+    f.controller.setQuery("*", options);
+    const callbacks = await f.tick();
+    const request = f.pending.at(-1);
+    assert.equal(request.query, "");
+    request.resolve({ results: [] });
+    await Promise.all(callbacks);
+    assert.equal(f.states.at(-1).searched, true);
+  }
+});
+
+test("rename updates streamed results in place without rescanning or restoring the old path", async () => {
+  let task, progress, finish, calls = 0;
+  const states = [];
+  const controller = createFileSearchController((query, options, report) => {
+    calls++;
+    progress = report;
+    return new Promise(resolve => { finish = resolve; });
+  }, state => states.push(state), { schedule: callback => { task = callback; }, cancel() {} });
+  controller.setQuery("*.txt");
+  const running = task();
+  const old = { path: "/test/old.txt", name: "old.txt" };
+  const renamed = { ...old, path: "/test/new.txt", name: "new.txt" };
+  progress({ results: [old], scannedCount: 20 });
+  controller.rename(old.path, renamed);
+  assert.deepEqual(states.at(-1).results, [renamed]);
+  assert.equal(states.at(-1).scannedCount, 20);
+  assert.equal(states.at(-1).loading, true);
+  progress({ results: [old, renamed], scannedCount: 30 });
+  assert.deepEqual(states.at(-1).results, [renamed]);
+  finish({ results: [old] });
+  await running;
+  assert.deepEqual(states.at(-1).results, [renamed]);
+  assert.equal(calls, 1);
+  controller.remove(renamed.path);
+  assert.deepEqual(states.at(-1).results, []);
+});
+
+test("filename editing selects the stem and rejects path traversal", async () => {
+  const { validateFileSearchRename: validate, fileSearchRenameSelectionEnd: end } = await import("./fileSearch.js");
+  assert.equal(end("report.pdf"), 6);
+  assert.equal(end("archive.tar.gz"), 11);
+  assert.equal(end(".gitignore"), 10);
+  assert.equal(end("README"), 6);
+  assert.equal(validate("Résumé 100%.txt"), "Résumé 100%.txt");
+  for (const name of ["", " ", ".", "..", "../escape", "a/b", "bad\0name"]) assert.throws(() => validate(name));
+});
