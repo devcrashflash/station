@@ -26,6 +26,7 @@ export function useAppUpdater() {
 
   return {
     ...state,
+    checkOnViewOpen: manager.checkOnViewOpen,
     setAutomaticUpdatesEnabled: (enabled) => manager.setAutomaticUpdatesEnabled(enabled),
     check: (options) => manager.check(options),
     dismiss: () => manager.dismiss(),

@@ -1,6 +1,7 @@
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const UPDATE_CHECK_RETRY_INTERVAL_MS = 5 * 60 * 1000;
 export const UPDATE_CHECK_TIMEOUT_MS = 30 * 1000;
+export const UPDATE_CHECK_RETRY_DELAYS_MS = [1000, 3000, 5000];
 export const LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY = "dcf-last-automatic-update-check-v1";
 export const AUTOMATIC_UPDATES_STORAGE_KEY = "dcf-automatic-updates-enabled-v1";
 export const UPDATE_HISTORY_STORAGE_KEY = "dcf-update-history-v1";
@@ -102,6 +103,8 @@ export class AppUpdateManager {
     intervalMs = UPDATE_CHECK_INTERVAL_MS,
     setIntervalFn = globalThis.setInterval,
     clearIntervalFn = globalThis.clearInterval,
+    setTimeoutFn = globalThis.setTimeout,
+    clearTimeoutFn = globalThis.clearTimeout,
     storage = globalThis.window?.localStorage,
     nowFn = Date.now,
     currentVersion = BUILD_VERSION,
@@ -113,6 +116,9 @@ export class AppUpdateManager {
     this.intervalMs = intervalMs;
     this.setIntervalFn = setIntervalFn;
     this.clearIntervalFn = clearIntervalFn;
+    this.setTimeoutFn = setTimeoutFn;
+    this.clearTimeoutFn = clearTimeoutFn;
+    this.cancelRetry = null;
     this.storage = storage;
     this.nowFn = nowFn;
     this.windowTarget = windowTarget;
@@ -183,6 +189,28 @@ export class AppUpdateManager {
     this.checkIfDue()?.catch(() => {});
   };
 
+  checkOnViewOpen = () => {
+    if (this.inFlightCheck) return this.inFlightCheck;
+    if (this.state.lastSuccessfulCheckAt
+      && this.state.lastSuccessfulCheckAt >= (this.state.lastCheckError?.at || 0)
+      && this.nowFn() - this.state.lastSuccessfulCheckAt < UPDATE_CHECK_RETRY_INTERVAL_MS) return;
+    return this.check({ manual: false });
+  };
+
+  waitForRetry(delay) {
+    return new Promise((resolve) => {
+      const finish = () => {
+        this.cancelRetry = null;
+        resolve();
+      };
+      const timer = this.setTimeoutFn(finish, delay);
+      this.cancelRetry = () => {
+        this.clearTimeoutFn(timer);
+        finish();
+      };
+    });
+  }
+
   handleVisibilityChange = () => {
     if (this.documentTarget?.visibilityState === "visible") this.handleResume();
   };
@@ -210,6 +238,7 @@ export class AppUpdateManager {
       this.clearIntervalFn(this.timerId);
       this.timerId = null;
     }
+    if (!next && this.state.lastCheckSource === "automatic") this.cancelRetry?.();
     if (next) {
       this.scheduleAutomaticChecks();
       this.checkIfDue()?.catch(() => {});
@@ -233,6 +262,7 @@ export class AppUpdateManager {
   async stop() {
     this.running = false;
     this.runId += 1;
+    this.cancelRetry?.();
     this.windowTarget?.removeEventListener("focus", this.handleResume);
     this.windowTarget?.removeEventListener("online", this.handleResume);
     this.documentTarget?.removeEventListener("visibilitychange", this.handleVisibilityChange);
@@ -282,11 +312,23 @@ export class AppUpdateManager {
     this.recordHistory({ lastCheckAttemptAt: this.nowFn(), lastCheckSource: manual ? "manual" : "automatic" });
     this.emit({
       phase: "checking",
-      message: manual ? "Checking for updates…" : this.state.message,
+      message: "Checking for updates…",
     });
 
     try {
-      const update = await this.adapter.check();
+      let update;
+      for (let attempt = 0; ; attempt += 1) {
+        if (checkRunId !== this.runId || (!manual && !this.state.automaticUpdatesEnabled)) return null;
+        try {
+          update = await this.adapter.check();
+          break;
+        } catch (error) {
+          if (checkRunId !== this.runId || (!manual && !this.state.automaticUpdatesEnabled)) return null;
+          if (attempt >= UPDATE_CHECK_RETRY_DELAYS_MS.length) throw error;
+          this.emit({ message: "Could not reach the update service. Retrying…" });
+          await this.waitForRetry(UPDATE_CHECK_RETRY_DELAYS_MS[attempt]);
+        }
+      }
       if (checkRunId !== this.runId || (!manual && !this.state.automaticUpdatesEnabled)) {
         await update?.close?.();
         return null;

@@ -2,17 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  AppUpdateManager,
+  AppUpdateManager as RealAppUpdateManager,
   AUTOMATIC_UPDATES_STORAGE_KEY,
   readAutomaticUpdatesEnabled,
   LAST_AUTOMATIC_UPDATE_CHECK_STORAGE_KEY,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_CHECK_RETRY_INTERVAL_MS,
+  UPDATE_CHECK_RETRY_DELAYS_MS,
   UPDATE_HISTORY_STORAGE_KEY,
   formatLastAutomaticUpdateCheck,
   readLastAutomaticUpdateCheck,
   updateProgress,
 } from "./appUpdater.js";
+
+// Keep retry tests deterministic without waiting for real timers.
+class AppUpdateManager extends RealAppUpdateManager {
+  constructor(options) {
+    super({
+      setTimeoutFn(callback) { queueMicrotask(callback); return 1; },
+      clearTimeoutFn() {},
+      ...options,
+    });
+  }
+}
 
 function deferred() {
   let resolve;
@@ -44,6 +56,107 @@ function memoryStorage(initial = {}) {
     setItem(key, value) { values.set(key, value); },
   };
 }
+
+test("transient failures retry with delays and never become a visible failed check", async () => {
+  for (const manual of [false, true]) {
+    let checks = 0;
+    const delays = [];
+    const manager = new AppUpdateManager({
+      desktop: true,
+      storage: memoryStorage(),
+      adapter: { async check() {
+        checks += 1;
+        if (checks < 4) throw new Error("connection reset");
+        return null;
+      } },
+      setTimeoutFn(callback, delay) {
+        delays.push(delay);
+        assert.equal(manager.snapshot().phase, "checking");
+        assert.equal(manager.snapshot().lastCheckError, null);
+        queueMicrotask(callback);
+        return delays.length;
+      },
+    });
+    await manager.check({ manual });
+    assert.equal(checks, 4);
+    assert.deepEqual(delays, UPDATE_CHECK_RETRY_DELAYS_MS);
+    assert.equal(manager.snapshot().lastCheckError, null);
+    assert.equal(manager.snapshot().message, "Station is up to date.");
+  }
+});
+
+test("only exhausted retries persist and display the final failure", async () => {
+  let checks = 0;
+  const manager = new AppUpdateManager({
+    desktop: true, storage: memoryStorage(),
+    adapter: { async check() { checks += 1; throw new Error(`failure ${checks}`); } },
+  });
+  await Promise.all([manager.check(), manager.check()]);
+  assert.equal(checks, 4);
+  assert.equal(manager.snapshot().lastCheckError.message, "failure 4");
+  assert.equal(manager.snapshot().message, "Could not check for updates: failure 4");
+});
+
+test("stopping or disabling automatic checks cancels a pending retry", async () => {
+  for (const action of ["stop", "disable"]) {
+    let checks = 0;
+    let cleared = 0;
+    const waiting = deferred();
+    const manager = new AppUpdateManager({
+      desktop: true, storage: memoryStorage(),
+      adapter: { async check() { checks += 1; throw new Error("offline"); } },
+      setTimeoutFn() { waiting.resolve(); return 42; },
+      clearTimeoutFn(timer) { assert.equal(timer, 42); cleared += 1; },
+    });
+    const check = manager.check();
+    await waiting.promise;
+    if (action === "stop") await manager.stop();
+    else manager.setAutomaticUpdatesEnabled(false);
+    await check;
+    assert.equal(checks, 1);
+    assert.equal(cleared, 1);
+    assert.equal(manager.snapshot().lastCheckError, null);
+  }
+});
+
+test("opening Updates retries failed checks immediately and skips fresh successes", async () => {
+  let checks = 0;
+  let fail = true;
+  let now = 1_800_000_000_000;
+  const manager = new AppUpdateManager({
+    desktop: true, storage: memoryStorage(), nowFn: () => now,
+    adapter: { async check() { checks += 1; if (fail) throw new Error("offline"); return null; } },
+  });
+  await manager.check();
+  assert.equal(checks, 4);
+  fail = false;
+  now += 1;
+  await manager.checkOnViewOpen();
+  assert.equal(checks, 5);
+  await manager.checkOnViewOpen();
+  assert.equal(checks, 5);
+  now += UPDATE_CHECK_RETRY_INTERVAL_MS;
+  await manager.checkOnViewOpen();
+  assert.equal(checks, 6);
+  manager.setAutomaticUpdatesEnabled(false);
+  now += UPDATE_CHECK_RETRY_INTERVAL_MS;
+  await manager.checkOnViewOpen();
+  assert.equal(checks, 6);
+});
+
+test("opening Updates shares a pending check rather than queuing another", async () => {
+  const result = deferred();
+  let checks = 0;
+  const manager = new AppUpdateManager({
+    desktop: true, storage: memoryStorage(),
+    adapter: { async check() { checks += 1; return result.promise; } },
+  });
+  const checking = manager.check();
+  const opening = manager.checkOnViewOpen();
+  result.resolve(null);
+  await Promise.all([checking, opening]);
+  assert.equal(checks, 1);
+});
 
 test("browser mode never loads desktop updater APIs or schedules checks", async () => {
   let calls = 0;
@@ -179,7 +292,7 @@ test("failed overdue checks retry on resume without a focus event request storm"
   let checks = 0;
   const manager = new AppUpdateManager({
     desktop: true,
-    adapter: { async check() { checks += 1; if (checks === 1) throw new Error("offline"); return null; } },
+    adapter: { async check() { checks += 1; if (checks <= 4) throw new Error("offline"); return null; } },
     storage: memoryStorage(),
     nowFn: () => now,
     windowTarget,
@@ -188,11 +301,11 @@ test("failed overdue checks retry on resume without a focus event request storm"
   });
   await manager.start();
   windowTarget.dispatchEvent(new Event("focus"));
-  assert.equal(checks, 1);
+  assert.equal(checks, 4);
   now += UPDATE_CHECK_RETRY_INTERVAL_MS;
   windowTarget.dispatchEvent(new Event("online"));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(checks, 2);
+  assert.equal(checks, 5);
   assert.equal(manager.snapshot().lastSuccessfulCheckAt, now);
   await manager.stop();
 });

@@ -559,6 +559,10 @@ export function SettingsDialog({
 
 function UpdatesTab({ updater }) {
   const [preferenceError, setPreferenceError] = useState("");
+  const checkOnViewOpen = updater?.checkOnViewOpen;
+  useEffect(() => {
+    checkOnViewOpen?.()?.catch(() => {});
+  }, [checkOnViewOpen]);
   const checking = updater?.phase === "checking";
   const installing = ["installing", "restarting"].includes(updater?.phase);
   const restartRequired = updater?.phase === "restart-required";
@@ -612,14 +616,14 @@ function UpdatesTab({ updater }) {
         </p>
         <p className="text-xs text-muted-foreground">Records updates installed through Station. Earlier and manual installations have no recorded date.</p>
       </div>
-      {updater?.lastCheckError && (
+      {checkFailed && !checking && (
         <div className="grid gap-1 rounded-md border bg-muted/20 p-3">
           <p className="text-sm font-medium">Last failed check</p>
           <p className="text-sm text-muted-foreground">{formatLastAutomaticUpdateCheck(updater.lastCheckError.at)}</p>
           <p className="break-words text-sm text-destructive">{updater.lastCheckError.message}</p>
         </div>
       )}
-      <p role="status" className={cn("text-sm", updater?.phase === "error" || restartRequired || checkFailed ? "text-destructive" : "text-muted-foreground")}>
+      <p role="status" className={cn("text-sm", updater?.phase === "error" || restartRequired || (checkFailed && !checking) ? "text-destructive" : "text-muted-foreground")}>
         {updater?.message || "Updates are checked automatically."}
       </p>
       <div>
