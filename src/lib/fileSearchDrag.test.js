@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createFileSearchDragController } from "./fileSearchDrag.js";
 
-function fixture(startDrag) {
+function fixture(startDrag, options = {}) {
   const target = new EventTarget();
   const source = {};
   const calls = [];
@@ -11,7 +11,7 @@ function fixture(startDrag) {
   const controller = createFileSearchDragController(startDrag || ((path) => {
     calls.push(path);
     return new Promise((resolve, reject) => jobs.push({ resolve, reject }));
-  }), { target, onError: (error) => errors.push(error) });
+  }), { target, onError: (error) => errors.push(error), ...options });
   const down = (overrides = {}) => controller.pointerDown({ button: 0, pointerType: "mouse", isPrimary: true, pointerId: 1, clientX: 10, clientY: 10, currentTarget: source, ...overrides }, "/tmp/a file ü.mov");
   const dispatch = (type, overrides = {}) => {
     target.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, buttons: 1, clientX: 15, clientY: 10, ...overrides }));
@@ -144,5 +144,25 @@ test("one drag carries the entire captured selection and suppresses its trailing
   assert.deepEqual(f.calls, [payload]);
   assert.equal(f.calls[0].paths.length, 5);
   assert.equal(f.click({ currentTarget: source }).prevented, true);
+  f.controller.dispose();
+});
+
+test("releases a virtual row's drag pin on native completion, rejection, and a released-button response", async () => {
+  let ended = 0;
+  const f = fixture(null, { onEnd: () => ended++ });
+  f.down(); f.dispatch("pointermove");
+  f.controller.end();
+  assert.equal(ended, 1);
+  f.down(); f.dispatch("pointermove");
+  f.jobs[0].resolve(false); // An old reply must not release the new row's pin.
+  await Promise.resolve();
+  assert.equal(ended, 1);
+  f.jobs[1].resolve(false);
+  await Promise.resolve();
+  assert.equal(ended, 2);
+  f.down(); f.dispatch("pointermove");
+  f.jobs[2].reject(new Error("drag failed"));
+  await Promise.resolve();
+  assert.equal(ended, 3);
   f.controller.dispose();
 });

@@ -16,6 +16,7 @@ export function useFileSearchDrag(supported, onNotice, selection = {}) {
       return invoke("drag_search_file", { path, paths });
     }, {
       onError: (error) => notice.current?.(`Could not drag file: ${error?.message || String(error)}`),
+      onEnd: () => selected.current.onEnd?.(),
     });
     let disposed = false;
     const unlisten = listen(FILE_SEARCH_DRAG_ENDED_EVENT, () => current.end()).then((cleanup) => {

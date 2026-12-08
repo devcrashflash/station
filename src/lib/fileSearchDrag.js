@@ -3,7 +3,7 @@ export const FILE_SEARCH_DRAG_THRESHOLD = 5;
 
 // Keep native-drag state outside React renders so one physical gesture can
 // start only one session, even while the IPC request is still in flight.
-export function createFileSearchDragController(startDrag, { target = globalThis.window, onError = () => {} } = {}) {
+export function createFileSearchDragController(startDrag, { target = globalThis.window, onError = () => {}, onEnd = () => {} } = {}) {
   let gesture = null;
   let attempt = null;
   let suppressedSource = null;
@@ -33,14 +33,16 @@ export function createFileSearchDragController(startDrag, { target = globalThis.
     try {
       Promise.resolve(startDrag(path)).then((started) => {
         // A quick drop can finish before the start response arrives.
-        if (attempt === currentAttempt && !started) attempt = null;
+        if (attempt === currentAttempt && !started) { attempt = null; onEnd(); }
       }, (error) => {
         if (disposed || attempt !== currentAttempt) return;
         attempt = null;
+        onEnd();
         onError(error);
       });
     } catch (error) {
       attempt = null;
+      onEnd();
       if (!disposed) onError(error);
     }
   }
@@ -64,7 +66,7 @@ export function createFileSearchDragController(startDrag, { target = globalThis.
         event.stopPropagation();
       }
     },
-    end() { attempt = null; cancelGesture(); },
+    end() { attempt = null; cancelGesture(); onEnd(); },
     dispose() { disposed = true; attempt = null; suppressedSource = null; cancelGesture(); },
   };
 }

@@ -3,12 +3,12 @@ import { ContextMenu } from "radix-ui";
 import { Copy, Eye, FolderOpen, Pencil, Trash2 } from "lucide-react";
 
 const itemClass = "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-xs outline-none focus:bg-accent focus:text-accent-foreground [&_svg]:size-3 data-[disabled]:pointer-events-none data-[disabled]:opacity-50";
-export function FileSearchContextMenu({ entry, supported, onAction, children, selectionCount = 1, onSelectionAction, selectionBusy = false, canPreviewSelection = false }) {
+export function FileSearchContextMenu({ entry, supported, onAction, children, selectionCount = 1, onSelectionAction, selectionBusy = false, canPreviewSelection = false, onOpenChange }) {
   const skipFocusRestore = useRef(false);
   if (!supported) return children;
   const multiple = selectionCount > 1;
   const label = multiple ? `${selectionCount} selected items` : entry.name;
-  return <ContextMenu.Root>
+  return <ContextMenu.Root onOpenChange={onOpenChange}>
     <ContextMenu.Trigger asChild onKeyDown={event => {
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
