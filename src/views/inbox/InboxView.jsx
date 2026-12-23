@@ -16,27 +16,37 @@ export function InboxView({
   onEditTodo,
   onOpenTodo,
   onDeleteTodo,
+  calendarSidebar,
 }) {
   const todos = [...smartInboxTodos].sort((a, b) => b.createdAt - a.createdAt);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-      <section className="mx-auto flex max-w-4xl flex-col gap-5">
-        <SmartInput
-          large
-          placeholder="Capture a note, paste a link, or drop a file..."
-          focusRequestKey={smartInputFocusRequestKey}
-          onSubmit={onSubmit}
-          onFileDrop={onFileDrop}
-        />
-        <SmartInboxTodoList
-          todos={todos}
-          onEditTodo={onEditTodo}
-          onOpenTodo={onOpenTodo}
-          onDeleteTodo={onDeleteTodo}
-          emptyText="No captures to process."
-        />
-      </section>
+      <div className="mx-auto grid max-w-7xl items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="flex min-w-0 flex-col gap-5">
+          <div>
+            <h2 className="text-3xl font-semibold">Capture work from anywhere</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+              Add a task, paste a Trello or Jira link, or route a pull request to a project and task.
+            </p>
+          </div>
+          <SmartInput
+            large
+            placeholder="Capture a note, paste a link, or drop a file..."
+            focusRequestKey={smartInputFocusRequestKey}
+            onSubmit={onSubmit}
+            onFileDrop={onFileDrop}
+          />
+          <SmartInboxTodoList
+            todos={todos}
+            onEditTodo={onEditTodo}
+            onOpenTodo={onOpenTodo}
+            onDeleteTodo={onDeleteTodo}
+            emptyText="No captures to process."
+          />
+        </section>
+        {calendarSidebar}
+      </div>
     </div>
   );
 }

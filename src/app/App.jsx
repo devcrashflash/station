@@ -72,6 +72,7 @@ import {
   normalizeLifecycleSettings,
 } from "@/lib/lifecycleSettings";
 import { InboxView } from "@/views/inbox/InboxView";
+import { InboxCalendar } from "@/views/inbox/InboxCalendar";
 import { WorkQueueView } from "@/views/work-queues/WorkQueueView";
 import { useQueueProviders } from "@/views/work-queues/useQueueProviders";
 import { ActivityView, useActivityData } from "@/views/activity/ActivityView";
@@ -459,7 +460,7 @@ function App() {
   const hasCalendarAccounts = calendarAccounts.some((account) => account.calendarEnabled !== false && (account.calendars || []).some((calendar) => account.provider !== "google" || calendar.enabled));
   const todayCalendarData = useCalendarData({
     date: formatLocalDate(),
-    enabled: showSettings,
+    enabled: activeQueue === "inbox" || showSettings,
     hasAccounts: hasCalendarAccounts,
     onError: reportError,
   });
@@ -1211,6 +1212,17 @@ function App() {
         <InboxView
           smartInboxTodos={smartInboxTodos}
           smartInputFocusRequestKey={smartInboxFocusRequestKey}
+          calendarSidebar={(
+            <InboxCalendar
+              calendar={todayCalendarData}
+              hasAccounts={hasCalendarAccounts}
+              onReconnect={reconnectGoogleCalendarAccount}
+              onShowSettings={() => {
+                setSettingsInitialSection("accounts");
+                setShowSettings(true);
+              }}
+            />
+          )}
           onSubmit={captureSmartInboxText}
           onFileDrop={
             pendingOcrDrop || pendingTaskReview || isEmailReading

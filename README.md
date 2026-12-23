@@ -2,7 +2,7 @@
 
 Station is a local-first desktop workspace for turning scattered developer work into focused, actionable projects. Capture ideas and links, route work to the right project, review pull requests, launch AI-assisted commands, and reconstruct your day without waiting for remote services to load.
 
-Station opens in **My Work**, where open tasks and Jira and Trello assignments appear together. **Inbox** holds captures that still need triage, and **Reviews** shows GitHub and GitLab review requests. Open a project from the rail to create or manage its tasks.
+Station opens in **My Work**, where open tasks and Jira and Trello assignments appear together. **Inbox** holds captures that still need triage and shows today’s meetings in the sidebar. **Reviews** shows GitHub and GitLab review requests. Open a project from the rail to create or manage its tasks.
 
 ## One shortcut, wherever you are
 
