@@ -18,7 +18,9 @@ import {
   buildReviewRows,
   buildTaskRows,
   filterQueueRows,
+  filterReviewCreators,
   matchingQueueSources,
+  matchingReviewCreators,
   queueSourceKey,
 } from "@/lib/workQueues";
 import { QueueSourceFilters } from "./QueueSourceFilters";
@@ -49,12 +51,14 @@ export function WorkQueueView({
 }) {
   const isTasks = queue === "tasks";
   const isWork = queue === "work";
+  const isReviews = queue === "reviews";
   const providers = isTasks ? ASSIGNMENT_PROVIDERS : REVIEW_PROVIDERS;
   const [tasks, setTasks] = useState([]);
   const [taskState, setTaskState] = useState({ loaded: false, error: "" });
   const taskLoad = useRef(null);
   const [source, setSource] = useState("all");
   const [selectedSourceKeys, setSelectedSourceKeys] = useState([]);
+  const [selectedCreatorKeys, setSelectedCreatorKeys] = useState([]);
   const [query, setQuery] = useState("");
   const [settingsProvider, setSettingsProvider] = useState(null);
   const searchRef = useRef(null);
@@ -123,12 +127,38 @@ export function WorkQueueView({
     });
   }, [availableKeys]);
 
-  const selectedSources = filterGroups.flatMap((group) => group.sources)
-    .filter((entry) => selectedSourceKeys.includes(queueSourceKey(entry)));
-  const visibleRows = filterQueueRows(tabRows, "all", "", selectedSources, connections);
+  const selectedSources = useMemo(() => filterGroups.flatMap((group) => group.sources)
+    .filter((entry) => selectedSourceKeys.includes(queueSourceKey(entry))), [filterGroups, selectedSourceKeys]);
+  const sourceRows = useMemo(
+    () => filterQueueRows(tabRows, "all", "", selectedSources, connections),
+    [connections, selectedSources, tabRows],
+  );
+  const creators = useMemo(() => isReviews ? matchingReviewCreators(sourceRows) : [], [isReviews, sourceRows]);
+  const activeCreatorKeys = selectedCreatorKeys.filter((key) => creators.some((creator) => creator.key === key));
+
+  useEffect(() => {
+    setSelectedCreatorKeys((current) => {
+      const available = current.filter((key) => creators.some((creator) => creator.key === key));
+      return available.length === current.length ? current : available;
+    });
+  }, [creators]);
+
+  const visibleRows = filterReviewCreators(sourceRows, activeCreatorKeys);
+  const creatorSources = activeCreatorKeys.length
+    ? new Set(matchingQueueSources(
+      filterReviewCreators(tabRows, activeCreatorKeys),
+      filterGroups.flatMap((group) => group.sources),
+      connections,
+    ).map(queueSourceKey))
+    : null;
+  const visibleGroups = creatorSources ? filterGroups.map((group) => ({
+    ...group,
+    sources: group.sources.filter((entry) => creatorSources.has(queueSourceKey(entry))),
+  })) : filterGroups;
+  const hasFilters = selectedSources.length > 0 || activeCreatorKeys.length > 0;
   const emptyLabel = isTasks ? "No open tasks or assignments" : isWork ? "No open pull or merge requests you authored" : "No review requests";
   const emptyText = source === "all" ? `${emptyLabel}.` : `${emptyLabel} for ${providerLabels[source] || "Station"}.`;
-  const noMatches = selectedSources.length ? "No items match your filters." : "No items match your search.";
+  const noMatches = hasFilters ? "No items match your filters." : "No items match your search.";
   const warnings = providers.flatMap((provider) => providerResults[provider]?.warnings || []);
   const isRefreshing = providers.some((provider) => !providerResults[provider] || providerResults[provider].busy)
     || (isTasks && !taskState.loaded);
@@ -136,11 +166,20 @@ export function WorkQueueView({
   function selectTab(nextSource) {
     if (source === nextSource) return;
     setSource(nextSource);
+    clearFilters();
+  }
+
+  function clearFilters() {
     setSelectedSourceKeys([]);
+    setSelectedCreatorKeys([]);
   }
 
   function toggleSource(key, selected) {
     setSelectedSourceKeys((current) => selected ? [...current, key] : current.filter((entry) => entry !== key));
+  }
+
+  function toggleCreator(key, selected) {
+    setSelectedCreatorKeys(selected ? [...activeCreatorKeys, key] : activeCreatorKeys.filter((entry) => entry !== key));
   }
 
   function refresh() {
@@ -197,10 +236,12 @@ export function WorkQueueView({
 
         {filterGroups.length > 0 && (
           <QueueSourceFilters
-            groups={filterGroups}
-              selectedKeys={selectedSources.map(queueSourceKey)}
+            groups={visibleGroups}
+            selectedKeys={selectedSources.map(queueSourceKey)}
+            creatorFilter={isReviews ? { options: creators, selectedKeys: activeCreatorKeys, onToggle: toggleCreator } : null}
+            hasFilters={hasFilters}
             onToggle={toggleSource}
-            onClear={() => setSelectedSourceKeys([])}
+            onClear={clearFilters}
           />
         )}
 
@@ -222,7 +263,7 @@ export function WorkQueueView({
               ))}
             </ul>
           ) : (
-            <EmptyState text={isRefreshing ? "Loading…" : query.trim() || selectedSources.length ? noMatches : emptyText} />
+            <EmptyState text={isRefreshing ? "Loading…" : query.trim() || hasFilters ? noMatches : emptyText} />
           )}
         </section>
       </div>

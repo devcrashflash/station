@@ -108,6 +108,30 @@ export function buildAuthoredRows(requests, projects) {
   )).sort(newestFirst);
 }
 
+function reviewCreator(row) {
+  const name = row.item?.author?.trim();
+  if (!name) return null;
+  return {
+    key: JSON.stringify([row.source, name.toLowerCase()]),
+    name,
+    provider: row.source,
+  };
+}
+
+export function matchingReviewCreators(rows) {
+  const creators = new Map();
+  for (const row of rows) {
+    const creator = reviewCreator(row);
+    if (creator && !creators.has(creator.key)) creators.set(creator.key, creator);
+  }
+  return [...creators.values()].sort((a, b) => a.name.localeCompare(b.name) || a.provider.localeCompare(b.provider));
+}
+
+export function filterReviewCreators(rows, selectedKeys) {
+  if (!selectedKeys.length) return rows;
+  return rows.filter((row) => selectedKeys.includes(reviewCreator(row)?.key));
+}
+
 export function queueSourceKey({ provider, connectionId, sourceId }) {
   return JSON.stringify([provider, connectionId, sourceId]);
 }

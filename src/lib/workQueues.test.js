@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildTaskRows, buildReviewRows, filterQueueRows, matchingQueueSources } from "./workQueues.js";
+import {
+  buildTaskRows,
+  buildReviewRows,
+  filterQueueRows,
+  filterReviewCreators,
+  matchingQueueSources,
+  matchingReviewCreators,
+} from "./workQueues.js";
 
 const projects = [{ id: "p1", name: "Launchpad" }];
 
@@ -111,4 +118,27 @@ test("the sidebar only offers enabled sources with rows in the current queue and
   assert.deepEqual(matchingQueueSources(tasks, sources, connections), [taskRepo, trello]);
   assert.deepEqual(matchingQueueSources(filterQueueRows(tasks, "all", "summary"), sources, connections), [trello]);
   assert.deepEqual(matchingQueueSources(buildReviewRows([reviewOnly], projects), sources, connections), [reviewOnly]);
+});
+
+test("review creator options follow provider, repository, and search filters", () => {
+  const repo = { provider: "github", connectionId: "gh", sourceId: "team/app" };
+  const rows = buildReviewRows([
+    { ...repo, externalId: "01", title: "Handle invalid URLs", author: "Avery" },
+    { ...repo, externalId: "02", title: "Document URLs", author: "avery" },
+    { ...repo, externalId: "03", title: "Polish UI", author: "Maya" },
+    { ...repo, sourceId: "team/api", externalId: "04", title: "Update API", author: "Maya" },
+    { provider: "gitlab", externalId: "05", title: "Fix styles", author: "Avery" },
+    { ...repo, externalId: "06", title: "No author info" },
+  ], projects);
+  const githubRows = filterQueueRows(rows, "github", "urls", [repo]);
+  const creators = matchingReviewCreators(githubRows);
+
+  assert.equal(creators.length, 1);
+  assert.equal(creators[0].name.toLowerCase(), "avery");
+  assert.equal(matchingReviewCreators(rows).length, 3);
+  assert.deepEqual(
+    filterReviewCreators(rows, [creators[0].key]).map(({ item }) => item.externalId).sort(),
+    ["01", "02"],
+  );
+  assert.deepEqual(filterReviewCreators(rows, []), rows);
 });
