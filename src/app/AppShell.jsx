@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Inbox } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -29,7 +29,10 @@ export function AppShell({
   onClearNotice,
   onSelectProject,
   onShowProjectSwitcher,
+  activeQueue,
   onShowInbox,
+  onShowMyWork,
+  onShowReviews,
   onShowProject,
   onAddProject,
   onShowActivity,
@@ -72,7 +75,10 @@ export function AppShell({
           hasWaitingAiSession={hasWaitingAiSession}
           onSelectProject={onSelectProject}
           onShowProjectSwitcher={onShowProjectSwitcher}
+          activeQueue={activeQueue}
           onShowInbox={onShowInbox}
+          onShowMyWork={onShowMyWork}
+          onShowReviews={onShowReviews}
           onAddProject={onAddProject}
           showActivity={showActivity}
           onShowActivity={onShowActivity}
@@ -84,16 +90,16 @@ export function AppShell({
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-16 shrink-0 items-center justify-between border-b bg-background/95 px-6">
             <div className="min-w-0">
-              <AppBreadcrumb
+              {!activeQueue && <AppBreadcrumb
                 project={selectedProject}
                 task={selectedTask}
                 taskProject={selectedTaskProject}
                 page={breadcrumbPage}
                 onShowInbox={onShowInbox}
                 onShowProject={onShowProject}
-              />
+              />}
               <h1 className="truncate text-xl font-semibold">
-                {title || (selectedTask ? selectedTask.title : selectedProject ? selectedProject.name : "Smart inbox")}
+                {title || (selectedTask ? selectedTask.title : selectedProject?.name)}
               </h1>
             </div>
             <div className="flex items-center gap-2">
@@ -115,10 +121,10 @@ export function AppShell({
                 type="button"
                 variant="outline"
                 onClick={onShowSmartInbox}
-                title={`Open smart inbox with ${shortcutKey} I`}
+                title={`Capture to Inbox with ${shortcutKey} I`}
               >
-                <Sparkles />
-                Smart inbox
+                <Inbox />
+                Capture
                 <Kbd>{shortcutKey} I</Kbd>
               </Button>
             </div>

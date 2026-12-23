@@ -1,0 +1,97 @@
+import { dashboardTaskProjectName } from "./dashboardTasks.js";
+import { providerLabels } from "./domain.js";
+import { parseSmartInput } from "./smartInputParser.js";
+import { reviewRequestInput, reviewRequestSubtitle } from "./smartInboxReviewRequests.js";
+import { isTaskDone } from "./taskStatus.js";
+
+export const ASSIGNMENT_PROVIDERS = ["jira", "trello"];
+export const REVIEW_PROVIDERS = ["github", "gitlab"];
+
+function timestamp(value) {
+  return Number.isFinite(value) ? value : Date.parse(value) || 0;
+}
+
+function newestFirst(left, right) {
+  return right.sortAt - left.sortAt || left.title.localeCompare(right.title);
+}
+
+function providerIdentity(provider, externalId) {
+  return provider && externalId ? `${provider}:${externalId}` : null;
+}
+
+function taskIdentity(task) {
+  if (!task.sourceProvider || !task.sourceUrl) return null;
+  const parsed = parseSmartInput(task.sourceUrl);
+  return providerIdentity(parsed.provider, parsed.externalId);
+}
+
+function providerRow(item, task, projects, sortAt) {
+  const { title } = item;
+  const source = providerLabels[item.provider];
+  const project = task ? dashboardTaskProjectName(task, projects) : "";
+  const context = reviewRequestSubtitle(item);
+
+  return {
+    key: `${item.provider}:${item.externalId || item.url}`,
+    title,
+    detail: [source, project, context].filter(Boolean).join(" · "),
+    searchText: [title, source, project, context, item.author, task?.title].join(" "),
+    url: reviewRequestInput(item),
+    item,
+    task,
+    sortAt: timestamp(sortAt),
+  };
+}
+
+export function buildMyWorkRows(tasks, assignments, reviewRequests, projects) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const byIdentity = new Map();
+  for (const task of tasks) {
+    const identity = taskIdentity(task);
+    if (identity && !byIdentity.has(identity)) byIdentity.set(identity, task);
+  }
+
+  const representedIds = new Set();
+  const representedIdentities = new Set();
+  for (const item of [...assignments, ...reviewRequests]) {
+    if (item.linkedTask?.id) representedIds.add(item.linkedTask.id);
+    const identity = providerIdentity(item.provider, item.externalId);
+    if (identity) representedIdentities.add(identity);
+  }
+
+  const assignmentRows = assignments.map((item) => {
+    const task = byId.get(item.linkedTask?.id)
+      || byIdentity.get(providerIdentity(item.provider, item.externalId))
+      || item.linkedTask;
+    return providerRow(item, task, projects, item.sortAt ?? item.updatedAt ?? item.createdAt);
+  });
+
+  const taskRows = tasks
+    .filter((task) => (
+      !isTaskDone(task)
+      && !representedIds.has(task.id)
+      && !representedIdentities.has(taskIdentity(task))
+    ))
+    .map((task) => {
+      const detail = `${providerLabels[task.sourceProvider] || "Station"} · ${dashboardTaskProjectName(task, projects)}`;
+      return {
+        key: `task:${task.id}`,
+        title: task.title,
+        detail,
+        searchText: `${task.title} ${detail}`,
+        task,
+        sortAt: timestamp(task.updatedAt ?? task.createdAt),
+      };
+    });
+
+  return [...taskRows, ...assignmentRows].sort(newestFirst);
+}
+
+export function buildReviewRows(requests, projects) {
+  return requests.map((item) => providerRow(
+    item,
+    item.linkedTask,
+    projects,
+    item.reviewRequestedAt ?? item.updatedAt ?? item.sortAt ?? item.createdAt,
+  )).sort(newestFirst);
+}

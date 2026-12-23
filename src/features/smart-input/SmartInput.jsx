@@ -12,8 +12,9 @@ import { cn } from "@/lib/utils";
 const NON_FILE_DROP_MESSAGE = "The dropped data was not a file. Only local files are supported.";
 const DUPLICATE_DROP_WINDOW_MS = 1500;
 
-export function SmartInput({ onSubmit, onFileDrop, large = false, focusRequestKey = 0 }) {
+export function SmartInput({ onSubmit, onFileDrop, large = false, focusRequestKey = 0, placeholder }) {
   const [value, setValue] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [dropError, setDropError] = useState(null);
   const inputRef = useRef(null);
@@ -117,10 +118,17 @@ export function SmartInput({ onSubmit, onFileDrop, large = false, focusRequestKe
 
   async function submit(event) {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || isSubmitting) return;
     setDropError(null);
-    await onSubmit(value);
-    setValue("");
+    setIsSubmitting(true);
+    try {
+      await onSubmit(value);
+      setValue("");
+    } catch (error) {
+      setDropError(error?.message || String(error));
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleKeyDown(event) {
@@ -209,7 +217,9 @@ export function SmartInput({ onSubmit, onFileDrop, large = false, focusRequestKe
           isDraggingFile && "border-primary ring-2 ring-primary/25",
         )}
         value={value}
-        placeholder="Write a task, paste a Trello or Jira link, or capture work to route later..."
+        aria-label="Capture for Inbox"
+        placeholder={placeholder}
+        readOnly={isSubmitting}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={handleKeyDown}
       />
@@ -220,9 +230,9 @@ export function SmartInput({ onSubmit, onFileDrop, large = false, focusRequestKe
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ParsedBadge parsed={parsed} />
-        <Button type="submit" disabled={!canSubmit}>
+        <Button type="submit" disabled={!canSubmit || isSubmitting}>
           <Plus />
-          Add
+          Capture
         </Button>
       </div>
     </form>

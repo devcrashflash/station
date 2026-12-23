@@ -32,7 +32,7 @@ export function TodoEditDialog({ todo, onClose, onSave }) {
   }
 
   return (
-    <Modal title="Edit todo" onClose={onClose}>
+    <Modal title="Edit capture" onClose={onClose}>
       <form className="grid gap-4" onSubmit={submit}>
         <Field>
           <FieldLabel>Todo</FieldLabel>
@@ -45,7 +45,7 @@ export function TodoEditDialog({ todo, onClose, onSave }) {
         </Field>
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         <Button type="submit" disabled={!value.trim() || isSaving}>
-          {isSaving ? "Saving..." : "Save todo"}
+          {isSaving ? "Saving..." : "Save capture"}
         </Button>
       </form>
     </Modal>

@@ -8,6 +8,8 @@ import {
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
+  myWorkLocation,
+  reviewsLocation,
   moveNavigationHistory,
   projectLocation,
   pushNavigationHistory,
@@ -31,6 +33,17 @@ function event(overrides = {}) {
     ...overrides,
   };
 }
+
+test("the three work queues have independent history entries", () => {
+  const initial = createNavigationHistory(myWorkLocation());
+  const inbox = pushNavigationHistory(initial, inboxLocation());
+  const reviews = pushNavigationHistory(inbox, reviewsLocation());
+
+  assert.deepEqual(reviews.entries, [myWorkLocation(), inboxLocation(), reviewsLocation()]);
+  const back = moveNavigationHistory(reviews, "back");
+  assert.deepEqual(back.location, inboxLocation());
+  assert.deepEqual(moveNavigationHistory(back.history, "forward").location, reviewsLocation());
+});
 
 test("file search is a distinct destination with back and forward history", () => {
   let history = createNavigationHistory();

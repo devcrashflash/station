@@ -5,7 +5,7 @@ import {
 } from "./terminalShortcuts.js";
 
 const WORKSPACE_SHORTCUTS = Object.freeze([
-  { code: "KeyI", label: "Smart Inbox" },
+  { code: "KeyI", label: "Inbox" },
   { code: "KeyB", label: "AI Agents" },
   { code: "KeyP", label: "project switching" },
   { code: "KeyT", label: "new terminal" },

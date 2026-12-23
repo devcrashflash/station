@@ -24,7 +24,7 @@ test("reports Quick Capture runtime status", () => {
 test("warns about platform-specific workspace shortcut conflicts", () => {
   assert.deepEqual(
     quickCaptureShortcutConflict("Super+KeyI", {}, "MacIntel"),
-    { kind: "workspace", label: "Smart Inbox" },
+    { kind: "workspace", label: "Inbox" },
   );
   assert.deepEqual(
     quickCaptureShortcutConflict("Control+KeyT", {}, "Win32"),
@@ -36,7 +36,7 @@ test("warns about platform-specific workspace shortcut conflicts", () => {
   );
   assert.deepEqual(
     quickCaptureShortcutConflict("Control+KeyI", {}, "MacIntel"),
-    { kind: "workspace", label: "Smart Inbox" },
+    { kind: "workspace", label: "Inbox" },
   );
   assert.equal(quickCaptureShortcutConflict("Alt+KeyI", {}, "MacIntel"), null);
 });
