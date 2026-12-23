@@ -38,21 +38,30 @@ export function ProjectRail({
         <div className="flex min-h-full flex-col gap-3">
           <nav aria-label="Work queues" className="mx-2 grid gap-1 border-b pb-3">
             {[
-              { id: "inbox", label: "Inbox", icon: Inbox, onClick: onShowInbox, title: `Inbox (${smartInboxShortcut})` },
+              { id: "inbox", label: "Inbox", icon: Inbox, onClick: onShowInbox, shortcut: smartInboxShortcut },
               { id: "tasks", label: "Tasks", icon: ClipboardList, onClick: onShowTasks },
               { id: "reviews", label: "Reviews", icon: GitPullRequest, onClick: onShowReviews },
-            ].map(({ id, label, icon: Icon, onClick, title }) => (
+            ].map(({ id, label, icon: Icon, onClick, shortcut }) => (
               <Button
                 key={id}
-                className={cn("h-12 flex-col gap-1 px-1 text-[11px]", activeQueue === id && "bg-sidebar-accent text-sidebar-accent-foreground")}
+                className={cn("relative h-12 flex-col gap-1 px-1 text-[11px]", activeQueue === id && "bg-sidebar-accent text-sidebar-accent-foreground")}
                 variant="ghost"
                 type="button"
-                title={title || label}
+                title={shortcut ? `${label} (${shortcut})` : label}
                 aria-current={activeQueue === id ? "page" : undefined}
+                aria-keyshortcuts={shortcut ? (modifier === "⌘" ? "Meta+I" : "Control+I") : undefined}
                 onClick={onClick}
               >
                 <Icon />
                 {label}
+                {shortcut && (
+                  <span
+                    className="pointer-events-none absolute right-0.5 top-0.5 rounded-sm border border-sidebar-border bg-sidebar px-0.5 text-[8px] font-medium leading-3 text-muted-foreground shadow-xs"
+                    aria-hidden="true"
+                  >
+                    {shortcut}
+                  </span>
+                )}
               </Button>
             ))}
           </nav>
