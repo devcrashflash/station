@@ -99,10 +99,38 @@ export function buildReviewRows(requests, projects) {
   )).sort(newestFirst);
 }
 
-export function filterQueueRows(rows, source, query) {
+export function queueSourceKey({ provider, connectionId, sourceId }) {
+  return JSON.stringify([provider, connectionId, sourceId]);
+}
+
+function urlHost(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+function rowMatchesSource(row, source, connectionHosts) {
+  if (row.source !== source.provider) return false;
+  if (row.item) return queueSourceKey(row.item) === queueSourceKey(source);
+
+  const taskUrl = row.task?.sourceUrl;
+  if (!taskUrl || !REVIEW_PROVIDERS.includes(row.source)) return false;
+  const { repoUrl } = parseSmartInput(taskUrl);
+  if (!repoUrl || urlHost(repoUrl) !== connectionHosts.get(source.connectionId)) return false;
+  const repoPath = new URL(repoUrl).pathname.slice(1);
+  return row.source === "github"
+    ? repoPath.toLowerCase() === source.sourceId.toLowerCase()
+    : repoPath === source.sourceId;
+}
+
+export function filterQueueRows(rows, source, query, selectedSources = [], connections = []) {
   const search = query.trim().toLocaleLowerCase();
+  const connectionHosts = new Map(connections.map(({ id, baseUrl }) => [id, urlHost(baseUrl)]));
   return rows.filter((row) => (
     (source === "all" || row.source === source)
     && (!search || row.searchText.toLocaleLowerCase().includes(search))
+    && (!selectedSources.length || selectedSources.some((selection) => rowMatchesSource(row, selection, connectionHosts)))
   ));
 }

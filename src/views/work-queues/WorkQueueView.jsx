@@ -11,7 +11,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/lib/api";
 import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
-import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, filterQueueRows } from "@/lib/workQueues";
+import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, filterQueueRows, queueSourceKey } from "@/lib/workQueues";
+import { QueueSourceFilters } from "./QueueSourceFilters";
 import { QueueSourceSettingsDialog } from "./QueueSourceSettingsDialog";
 
 function providerItems(results, providers) {
@@ -31,6 +32,7 @@ const taskTabs = [
 export function WorkQueueView({
   queue,
   projects,
+  connections,
   providerResults,
   onLoadProvider,
   onOpenTask,
@@ -42,6 +44,7 @@ export function WorkQueueView({
   const [taskState, setTaskState] = useState({ loaded: false, error: "" });
   const taskLoad = useRef(null);
   const [source, setSource] = useState("all");
+  const [selectedSourceKeys, setSelectedSourceKeys] = useState([]);
   const [query, setQuery] = useState("");
   const [settingsProvider, setSettingsProvider] = useState(null);
   const searchRef = useRef(null);
@@ -80,12 +83,36 @@ export function WorkQueueView({
       ? buildReviewRows(requests, projects)
       : buildTaskRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
   }, [isReviews, projects, providerResults, tasks]);
-  const visibleRows = filterQueueRows(rows, source, query);
+  const counts = new Map([["all", rows.length]]);
+  for (const row of rows) counts.set(row.source, (counts.get(row.source) || 0) + 1);
+  const tabs = (isReviews ? reviewTabs : taskTabs).map((tab) => ({ ...tab, count: counts.get(tab.id) || 0 }));
+  const filterGroups = (isReviews ? REVIEW_PROVIDERS : [...ASSIGNMENT_PROVIDERS, ...REVIEW_PROVIDERS])
+    .filter((provider) => source === "all" || source === provider)
+    .map((provider) => ({
+      provider,
+      sources: (providerResults[provider]?.sources || []).filter((entry) => entry.enabled),
+      error: providerResults[provider]?.sourceError,
+      loading: !providerResults[provider]?.sources && !providerResults[provider]?.sourceError,
+    }));
+  const selectedSources = filterGroups.flatMap((group) => group.sources)
+    .filter((entry) => selectedSourceKeys.includes(queueSourceKey(entry)));
+  const visibleRows = filterQueueRows(rows, source, query, selectedSources, connections);
   const emptyLabel = isReviews ? "No review requests" : "No open tasks or assignments";
   const emptyText = source === "all" ? `${emptyLabel}.` : `${emptyLabel} for ${providerLabels[source] || "Station"}.`;
+  const noMatches = selectedSources.length ? "No items match your filters." : "No items match your search.";
   const warnings = providers.flatMap((provider) => providerResults[provider]?.warnings || []);
   const isRefreshing = providers.some((provider) => !providerResults[provider] || providerResults[provider].busy)
     || (!isReviews && !taskState.loaded);
+
+  function selectTab(nextSource) {
+    if (source === nextSource) return;
+    setSource(nextSource);
+    setSelectedSourceKeys([]);
+  }
+
+  function toggleSource(key, selected) {
+    setSelectedSourceKeys((current) => selected ? [...current, key] : current.filter((entry) => entry !== key));
+  }
 
   function refresh() {
     for (const provider of providers) onLoadProvider(provider, true);
@@ -97,66 +124,79 @@ export function WorkQueueView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-      <section className="mx-auto flex max-w-4xl flex-col gap-3">
-        <SegmentedTabs
-          tabs={isReviews ? reviewTabs : taskTabs}
-          value={source}
-          onValueChange={setSource}
-          ariaLabel={isReviews ? "Review providers" : "Task sources"}
-        />
-        <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              ref={searchRef}
-              className="pl-9 pr-16"
-              type="search"
-              placeholder={`Search ${label}`}
-              aria-label={`Search ${label}`}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <Kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">{shortcutModifier()} F</Kbd>
+      <div className="grid items-start gap-x-6 gap-y-3 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto_1fr]">
+        <section className="flex min-w-0 flex-col gap-3" aria-label={`Search and filter ${label}`}>
+          <SegmentedTabs
+            tabs={tabs}
+            value={source}
+            onValueChange={selectTab}
+            ariaLabel={isReviews ? "Review providers" : "Task sources"}
+          />
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchRef}
+                className="pl-9 pr-16"
+                type="search"
+                placeholder={`Search ${label}`}
+                aria-label={`Search ${label}`}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <Kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">{shortcutModifier()} F</Kbd>
+            </div>
+            <Button type="button" variant="outline" size="icon" aria-label={`Refresh ${label}`} title={`Refresh ${label}`} disabled={isRefreshing} onClick={refresh}>
+              <RefreshCw className={isRefreshing ? "animate-spin" : undefined} />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="icon" aria-label={`Configure ${label} sources`} title={`Configure ${label} sources`}>
+                  <Settings />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {providers.map((provider) => (
+                  <DropdownMenuItem key={provider} onSelect={() => setSettingsProvider(provider)}>
+                    {providerLabels[provider]} sources
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-          <Button type="button" variant="outline" size="icon" aria-label={`Refresh ${label}`} title={`Refresh ${label}`} disabled={isRefreshing} onClick={refresh}>
-            <RefreshCw className={isRefreshing ? "animate-spin" : undefined} />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="icon" aria-label={`Configure ${label} sources`} title={`Configure ${label} sources`}>
-                <Settings />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {providers.map((provider) => (
-                <DropdownMenuItem key={provider} onSelect={() => setSettingsProvider(provider)}>
-                  {providerLabels[provider]} sources
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        </section>
 
-        {warnings.map((warning) => (
-          <p key={`${warning.provider}:${warning.connectionId || warning.connectionName}:${warning.message}`} className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
-            {warning.connectionName}: {warning.message}
-          </p>
-        ))}
-        {taskState.error && (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
-            Could not load Station tasks. {taskState.error}
-          </p>
+        {filterGroups.length > 0 && (
+          <QueueSourceFilters
+            groups={filterGroups}
+            selectedKeys={selectedSourceKeys}
+            onToggle={toggleSource}
+            onClear={() => setSelectedSourceKeys([])}
+          />
         )}
-        {visibleRows.length ? (
-          <ul className="flex flex-col gap-2">
-            {visibleRows.map((row) => (
-              <QueueRow key={row.key} row={row} isReviews={isReviews} onOpenTask={onOpenTask} onImportItem={onImportItem} />
-            ))}
-          </ul>
-        ) : (
-          <EmptyState text={isRefreshing ? "Loading…" : query.trim() ? "No items match your search." : emptyText} />
-        )}
-      </section>
+
+        <section className="flex min-w-0 flex-col gap-3 lg:col-start-1 lg:row-start-2" aria-label={isReviews ? "Review requests" : "Task list"}>
+          {warnings.map((warning) => (
+            <p key={`${warning.provider}:${warning.connectionId || warning.connectionName}:${warning.message}`} className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
+              {warning.connectionName}: {warning.message}
+            </p>
+          ))}
+          {taskState.error && (
+            <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
+              Could not load Station tasks. {taskState.error}
+            </p>
+          )}
+          {visibleRows.length ? (
+            <ul className="flex flex-col gap-2">
+              {visibleRows.map((row) => (
+                <QueueRow key={row.key} row={row} isReviews={isReviews} onOpenTask={onOpenTask} onImportItem={onImportItem} />
+              ))}
+            </ul>
+          ) : (
+            <EmptyState text={isRefreshing ? "Loading…" : query.trim() || selectedSources.length ? noMatches : emptyText} />
+          )}
+        </section>
+      </div>
 
       {settingsProvider && (
         <QueueSourceSettingsDialog

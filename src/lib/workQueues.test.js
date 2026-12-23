@@ -72,3 +72,23 @@ test("Tasks source filters include assignments and linked tasks under the same p
   assert.equal(filterQueueRows(rows, "trello", "").length, 2);
   assert.deepEqual(filterQueueRows(rows, "trello", " RELEASE ").map((row) => row.title), ["Draft release copy"]);
 });
+
+test("specific source filters match queue connections and standalone repository URLs", () => {
+  const trelloSource = { provider: "trello", connectionId: "trello-a", sourceId: "board-1" };
+  const gitlabSource = { provider: "gitlab", connectionId: "gitlab-a", sourceId: "team/app" };
+  const rows = buildTaskRows([
+    { id: "local", title: "Local task" },
+    { id: "matching", title: "Fix build", sourceProvider: "gitlab", sourceUrl: "https://gitlab.example.com/team/app/-/issues/42" },
+    { id: "other-host", title: "Update CI", sourceProvider: "gitlab", sourceUrl: "https://gitlab.other.com/team/app/-/issues/24" },
+  ], [
+    { ...trelloSource, externalId: "card-1", title: "Write summary" },
+    { ...trelloSource, connectionId: "trello-b", externalId: "card-2", title: "Review notes" },
+  ], [], projects);
+  const connections = [{ id: "gitlab-a", baseUrl: "https://gitlab.example.com" }];
+
+  assert.deepEqual(filterQueueRows(rows, "all", "", [trelloSource, gitlabSource], connections).map((row) => row.title), [
+    "Fix build", "Write summary",
+  ]);
+  assert.deepEqual(filterQueueRows(rows, "gitlab", "", [trelloSource, gitlabSource], connections).map((row) => row.task.id), ["matching"]);
+  assert.deepEqual(filterQueueRows(rows, "all", "missing", [trelloSource], connections), []);
+});

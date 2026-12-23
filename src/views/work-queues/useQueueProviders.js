@@ -17,7 +17,10 @@ export function useQueueProviders(queue) {
     }
 
     function saveResult(result, busy) {
-      setResults((current) => ({ ...current, [provider]: { ...result, busy } }));
+      setResults((current) => ({
+        ...current,
+        [provider]: { ...current[provider], ...result, busy },
+      }));
     }
 
     function saveError(error, busy) {
@@ -37,17 +40,34 @@ export function useQueueProviders(queue) {
 
     async function run() {
       const payload = { provider };
+      async function loadSources() {
+        try {
+          const sources = await api.listSmartInboxProviderSources(payload);
+          setResults((current) => ({
+            ...current,
+            [provider]: { ...current[provider], sources, sourceError: "" },
+          }));
+        } catch (error) {
+          setResults((current) => ({
+            ...current,
+            [provider]: { ...current[provider], sourceError: error?.message || String(error) },
+          }));
+        }
+      }
+
       try {
         saveResult(await api.listSmartInboxProviderItems(payload), sync);
       } catch (error) {
         saveError(error, sync);
       }
+      await loadSources();
       if (!sync) return;
       try {
         saveResult(await api.syncSmartInboxProviderItems(payload), false);
       } catch (error) {
         saveError(error, false);
       }
+      await loadSources();
     }
 
     setResults((current) => ({

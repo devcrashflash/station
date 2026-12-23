@@ -1199,6 +1199,7 @@ function App() {
           key={activeQueue}
           queue={activeQueue}
           projects={projects}
+          connections={connections}
           providerResults={queueProviderResults}
           onLoadProvider={loadQueueProvider}
           onOpenTask={openTask}
