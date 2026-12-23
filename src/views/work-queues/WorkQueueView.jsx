@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ClipboardList, ExternalLink, GitPullRequest, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { ClipboardList, ExternalLink, Eye, GitPullRequest, Plus, RefreshCw, Search, Settings } from "lucide-react";
 
 import { EmptyState } from "@/components/common/EmptyState";
 import { SegmentedTabs } from "@/components/common/SegmentedTabs";
@@ -260,24 +260,38 @@ function QueueRow({ row, isTaskRow, onOpenTask, onImportItem }) {
       ) : (
         <span className="min-w-0">{content}</span>
       )}
-      {url && (
+      {(url || task) && (
         <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-auto">
-          {!task && (
+          {url && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              title={`Open in ${providerLabels[item.provider]}`}
+              aria-label={`View ${title} in ${providerLabels[item.provider]}`}
+              onClick={() => openProviderItem(url)}
+            >
+              <ExternalLink />
+              View
+            </Button>
+          )}
+          {task ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`View task ${task.title}`}
+              onClick={() => onOpenTask(task)}
+            >
+              <Eye />
+              {url ? "View task" : "View"}
+            </Button>
+          ) : (
             <Button type="button" size="sm" onClick={() => onImportItem(item, url)}>
               <Plus />
               Create task
             </Button>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            title={`Open in ${providerLabels[item.provider]}`}
-            aria-label={`Open ${title} in ${providerLabels[item.provider]}`}
-            onClick={() => openProviderItem(url)}
-          >
-            <ExternalLink />
-          </Button>
         </div>
       )}
     </li>
