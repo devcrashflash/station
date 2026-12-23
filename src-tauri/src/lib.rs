@@ -8416,8 +8416,9 @@ fn fetch_gitlab_queue_items(
     let mut requests = Vec::new();
 
     for page in 1.. {
+        // GitLab's simple view omits the author needed by the Reviews creator filter.
         let url = format!(
-            "{base_url}/api/v4/merge_requests?scope={scope}&state=opened&order_by=updated_at&sort=desc&per_page={page_size}&page={page}&view=simple{archive_filter}"
+            "{base_url}/api/v4/merge_requests?scope={scope}&state=opened&order_by=updated_at&sort=desc&per_page={page_size}&page={page}{archive_filter}"
         );
         let json = fetch_json(&url, vec![("PRIVATE-TOKEN", connection.token.clone())])?;
         let items = json
