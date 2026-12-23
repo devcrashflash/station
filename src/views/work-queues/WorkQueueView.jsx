@@ -261,20 +261,7 @@ function QueueRow({ row, isTaskRow, onOpenTask, onImportItem }) {
         <span className="min-w-0">{content}</span>
       )}
       {(url || task) && (
-        <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-auto">
-          {url && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              title={`Open in ${providerLabels[item.provider]}`}
-              aria-label={`View ${title} in ${providerLabels[item.provider]}`}
-              onClick={() => openProviderItem(url)}
-            >
-              <ExternalLink />
-              View
-            </Button>
-          )}
+        <div className="col-start-2 flex flex-wrap items-center justify-end gap-2 sm:col-start-auto">
           {task ? (
             <Button
               type="button"
@@ -289,7 +276,20 @@ function QueueRow({ row, isTaskRow, onOpenTask, onImportItem }) {
           ) : (
             <Button type="button" size="sm" onClick={() => onImportItem(item, url)}>
               <Plus />
-              Create task
+              Assign project
+            </Button>
+          )}
+          {url && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              title={`Open in ${providerLabels[item.provider]}`}
+              aria-label={`View ${title} in ${providerLabels[item.provider]}`}
+              onClick={() => openProviderItem(url)}
+            >
+              <ExternalLink />
+              View
             </Button>
           )}
         </div>
