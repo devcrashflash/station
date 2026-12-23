@@ -8,7 +8,7 @@ import {
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
-  myWorkLocation,
+  tasksLocation,
   reviewsLocation,
   moveNavigationHistory,
   projectLocation,
@@ -35,11 +35,11 @@ function event(overrides = {}) {
 }
 
 test("the three work queues have independent history entries", () => {
-  const initial = createNavigationHistory(myWorkLocation());
+  const initial = createNavigationHistory(tasksLocation());
   const inbox = pushNavigationHistory(initial, inboxLocation());
   const reviews = pushNavigationHistory(inbox, reviewsLocation());
 
-  assert.deepEqual(reviews.entries, [myWorkLocation(), inboxLocation(), reviewsLocation()]);
+  assert.deepEqual(reviews.entries, [tasksLocation(), inboxLocation(), reviewsLocation()]);
   const back = moveNavigationHistory(reviews, "back");
   assert.deepEqual(back.location, inboxLocation());
   assert.deepEqual(moveNavigationHistory(back.history, "forward").location, reviewsLocation());

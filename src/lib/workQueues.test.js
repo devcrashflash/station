@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildMyWorkRows, buildReviewRows } from "./workQueues.js";
+import { buildTaskRows, buildReviewRows, filterQueueRows } from "./workQueues.js";
 
 const projects = [{ id: "p1", name: "Launchpad" }];
 
-test("My Work includes older open tasks and consolidates linked assignments and reviews", () => {
+test("Tasks includes older open tasks and consolidates linked assignments and reviews", () => {
   const jira = { provider: "jira", externalId: "team.atlassian.net:APP-8", title: "Assigned issue" };
   const jiraTask = { id: "jira-task", title: "Imported issue", projectId: "p1", status: "open" };
   const review = { provider: "github", externalId: "org/repo#20", title: "Requested review" };
@@ -20,7 +20,7 @@ test("My Work includes older open tasks and consolidates linked assignments and 
     id: `task-${index}`, title: `Open task ${index}`, createdAt: index + 1,
   }));
 
-  const rows = buildMyWorkRows(
+  const rows = buildTaskRows(
     [...olderTasks, jiraTask, reviewTask, done],
     [{ ...jira, linkedTask: jiraTask, sortAt: 50 }],
     [review],
@@ -32,7 +32,7 @@ test("My Work includes older open tasks and consolidates linked assignments and 
   assert.match(rows[0].detail, /Jira · Launchpad/);
   assert.equal(rows.at(-1).task.id, "task-0");
 
-  const afterReview = buildMyWorkRows([reviewTask], [], [], projects);
+  const afterReview = buildTaskRows([reviewTask], [], [], projects);
   assert.equal(afterReview[0].task.id, reviewTask.id);
 });
 
@@ -49,4 +49,26 @@ test("Reviews keep linked requests and sort by request date before falling back 
   assert.deepEqual(rows.map((row) => row.item.provider), ["gitlab", "github"]);
   assert.equal(rows[1].task.id, linkedTask.id);
   assert.match(rows[1].searchText, /Original review title GitHub Launchpad/);
+  assert.deepEqual(filterQueueRows(rows, "gitlab", "review"), [rows[0]]);
+  assert.deepEqual(filterQueueRows(rows, "gitlab", "Launchpad"), []);
+});
+
+test("Tasks source filters include assignments and linked tasks under the same provider", () => {
+  const rows = buildTaskRows([
+    { id: "local", title: "Plan the release" },
+    { id: "github", title: "Release checklist", sourceProvider: "github" },
+    { id: "gitlab", title: "Release notes", sourceProvider: "gitlab" },
+    { id: "trello", title: "Review copy", sourceProvider: "trello" },
+  ], [
+    { provider: "jira", externalId: "APP-1", title: "Release tracker" },
+    { provider: "trello", externalId: "card-1", title: "Draft release copy" },
+  ], [], projects);
+
+  assert.equal(filterQueueRows(rows, "all", "").length, 6);
+  assert.deepEqual(filterQueueRows(rows, "station", "").map((row) => row.task.id), ["local"]);
+  assert.deepEqual(filterQueueRows(rows, "github", "").map((row) => row.task.id), ["github"]);
+  assert.deepEqual(filterQueueRows(rows, "gitlab", "").map((row) => row.task.id), ["gitlab"]);
+  assert.equal(filterQueueRows(rows, "jira", "release").length, 1);
+  assert.equal(filterQueueRows(rows, "trello", "").length, 2);
+  assert.deepEqual(filterQueueRows(rows, "trello", " RELEASE ").map((row) => row.title), ["Draft release copy"]);
 });

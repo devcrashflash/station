@@ -2,7 +2,7 @@
 
 Station is a local-first desktop workspace for turning scattered developer work into focused, actionable projects. Capture ideas and links, route work to the right project, review pull requests, launch AI-assisted commands, and reconstruct your day without waiting for remote services to load.
 
-Station opens in **My Work**, where open tasks and Jira and Trello assignments appear together. **Inbox** holds captures that still need triage and shows today’s meetings in the sidebar. **Reviews** shows GitHub and GitLab review requests. Open a project from the rail to create or manage its tasks.
+Station opens in **Tasks**, where open tasks and Jira and Trello assignments appear together. **Inbox** holds captures that still need triage and shows today’s meetings in the sidebar. **Reviews** shows GitHub and GitLab review requests. Open a project from the rail to create or manage its tasks.
 
 ## One shortcut, wherever you are
 
@@ -101,7 +101,7 @@ Connect GitHub, GitLab, Trello, Jira Cloud, Google Calendar, CalDAV, or calendar
 
 For Jira Cloud, add a named connection with your site URL (for example `https://company.atlassian.net`), account email, API token, and scoped/unscoped token mode. Multiple sites and accounts are supported. Enable the connection in a Station project, then paste a Jira project or issue URL to connect it. Scoped tokens use the Atlassian API gateway; issue links still open on your Jira site.
 
-Read-only Jira tokens work for personal activities, assigned issues in My Work, and linked-task refresh. Jira worklogs appear on their recorded work date with the duration and note, plus a separate Jira hours total in daily summaries. Refreshing a day reconciles edited or deleted worklogs. Worklog reading requires Jira time tracking and worklog read access; if unavailable, Station keeps cached hours and refreshes other Jira activities. Import issues as Station tasks to work with them as project tasks. To create an issue from an unlinked local task, choose **Create Jira ticket**, select a connected Jira project and issue type, and edit its title and description. Creation requires write access and Jira project permission. Projects requiring additional fields offer **Open in Jira**; Station does not edit workflows or issue statuses. Jira Data Center and OAuth are not supported.
+Read-only Jira tokens work for personal activities, assigned issues in Tasks, and linked-task refresh. Jira worklogs appear on their recorded work date with the duration and note, plus a separate Jira hours total in daily summaries. Refreshing a day reconciles edited or deleted worklogs. Worklog reading requires Jira time tracking and worklog read access; if unavailable, Station keeps cached hours and refreshes other Jira activities. Import issues as Station tasks to work with them as project tasks. To create an issue from an unlinked local task, choose **Create Jira ticket**, select a connected Jira project and issue type, and edit its title and description. Creation requires write access and Jira project permission. Projects requiring additional fields offer **Open in Jira**; Station does not edit workflows or issue statuses. Jira Data Center and OAuth are not supported.
 
 ![Station settings showing synthetic GitHub, GitLab, Trello, and CalDAV connections](docs/assets/station-connections.png)
 

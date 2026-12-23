@@ -18,7 +18,7 @@ export function ProjectRail({
   onShowProjectSwitcher,
   activeQueue,
   onShowInbox,
-  onShowMyWork,
+  onShowTasks,
   onShowReviews,
   onAddProject,
   onShowActivity,
@@ -39,7 +39,7 @@ export function ProjectRail({
           <nav aria-label="Work queues" className="mx-2 grid gap-1 border-b pb-3">
             {[
               { id: "inbox", label: "Inbox", icon: Inbox, onClick: onShowInbox, title: `Inbox (${smartInboxShortcut})` },
-              { id: "my-work", label: "My Work", icon: ClipboardList, onClick: onShowMyWork },
+              { id: "tasks", label: "Tasks", icon: ClipboardList, onClick: onShowTasks },
               { id: "reviews", label: "Reviews", icon: GitPullRequest, onClick: onShowReviews },
             ].map(({ id, label, icon: Icon, onClick, title }) => (
               <Button

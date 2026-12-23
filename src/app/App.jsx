@@ -29,7 +29,7 @@ import {
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
-  myWorkLocation,
+  tasksLocation,
   moveNavigationHistory,
   projectLocation,
   pushNavigationHistory,
@@ -238,8 +238,8 @@ function App() {
   const [aiSessionsActiveViewRequestKey, setAiSessionsActiveViewRequestKey] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState("accounts");
-  const [utilityPage, setUtilityPage] = useState("my-work");
-  const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "my-work", "reviews"].includes(utilityPage)
+  const [utilityPage, setUtilityPage] = useState("tasks");
+  const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "tasks", "reviews"].includes(utilityPage)
     ? utilityPage
     : null;
   const { results: queueProviderResults, loadProvider: loadQueueProvider } = useQueueProviders(activeQueue);
@@ -254,7 +254,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [noticeKey, setNoticeKey] = useState(0);
   const activeOcrRunRef = useRef(0);
-  const navigationHistoryRef = useRef(createNavigationHistory(myWorkLocation()));
+  const navigationHistoryRef = useRef(createNavigationHistory(tasksLocation()));
   const historyTraversalPendingRef = useRef(false);
   const navigationRunRef = useRef(0);
   const navigationContextRef = useRef(null);
@@ -289,7 +289,7 @@ function App() {
     if (currentUtilityPage === "activity") return activityLocation(currentActivityDate);
     if (currentUtilityPage === "agents") return agentsLocation();
     if (currentUtilityPage === "file-search") return fileSearchLocation();
-    if (currentUtilityPage === "my-work") return myWorkLocation();
+    if (currentUtilityPage === "tasks") return tasksLocation();
     if (currentUtilityPage === "reviews") return reviewsLocation();
     if (currentProjectId) return projectLocation(currentProjectId);
     return inboxLocation();
@@ -969,7 +969,7 @@ function App() {
     return result;
   }, [showNotice]);
 
-  const queueTitle = { inbox: "Inbox", "my-work": "My Work", reviews: "Reviews" }[activeQueue];
+  const queueTitle = { inbox: "Inbox", "tasks": "Tasks", reviews: "Reviews" }[activeQueue];
 
   return (
     <AppShell
@@ -993,7 +993,7 @@ function App() {
       onShowProjectSwitcher={() => requestProjectSwitcher()}
       activeQueue={activeQueue}
       onShowInbox={showDashboard}
-      onShowMyWork={() => navigateToLocation(myWorkLocation())}
+      onShowTasks={() => navigateToLocation(tasksLocation())}
       onShowReviews={() => navigateToLocation(reviewsLocation())}
       onShowProject={showProjectFromBreadcrumb}
       onAddProject={() => setShowProjectForm(true)}
@@ -1194,7 +1194,7 @@ function App() {
           }}
           onOpenTask={openTask}
         />
-      ) : activeQueue === "my-work" || activeQueue === "reviews" ? (
+      ) : activeQueue === "tasks" || activeQueue === "reviews" ? (
         <WorkQueueView
           key={activeQueue}
           queue={activeQueue}

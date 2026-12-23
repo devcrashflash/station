@@ -60,7 +60,7 @@ export function useQueueProviders(queue) {
   }, []);
 
   useEffect(() => {
-    if (queue === "my-work") {
+    if (queue === "tasks") {
       for (const provider of ASSIGNMENT_PROVIDERS) loadProvider(provider, true);
       // Review membership is needed for deduplication. Use the existing cache here.
       for (const provider of REVIEW_PROVIDERS) loadProvider(provider, false);

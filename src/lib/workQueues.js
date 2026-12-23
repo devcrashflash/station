@@ -33,6 +33,7 @@ function providerRow(item, task, projects, sortAt) {
 
   return {
     key: `${item.provider}:${item.externalId || item.url}`,
+    source: item.provider,
     title,
     detail: [source, project, context].filter(Boolean).join(" · "),
     searchText: [title, source, project, context, item.author, task?.title].join(" "),
@@ -43,7 +44,7 @@ function providerRow(item, task, projects, sortAt) {
   };
 }
 
-export function buildMyWorkRows(tasks, assignments, reviewRequests, projects) {
+export function buildTaskRows(tasks, assignments, reviewRequests, projects) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const byIdentity = new Map();
   for (const task of tasks) {
@@ -73,9 +74,11 @@ export function buildMyWorkRows(tasks, assignments, reviewRequests, projects) {
       && !representedIdentities.has(taskIdentity(task))
     ))
     .map((task) => {
-      const detail = `${providerLabels[task.sourceProvider] || "Station"} · ${dashboardTaskProjectName(task, projects)}`;
+      const providerLabel = providerLabels[task.sourceProvider];
+      const detail = `${providerLabel || "Station"} · ${dashboardTaskProjectName(task, projects)}`;
       return {
         key: `task:${task.id}`,
+        source: providerLabel ? task.sourceProvider : "station",
         title: task.title,
         detail,
         searchText: `${task.title} ${detail}`,
@@ -94,4 +97,12 @@ export function buildReviewRows(requests, projects) {
     projects,
     item.reviewRequestedAt ?? item.updatedAt ?? item.sortAt ?? item.createdAt,
   )).sort(newestFirst);
+}
+
+export function filterQueueRows(rows, source, query) {
+  const search = query.trim().toLocaleLowerCase();
+  return rows.filter((row) => (
+    (source === "all" || row.source === source)
+    && (!search || row.searchText.toLocaleLowerCase().includes(search))
+  ));
 }

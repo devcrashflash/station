@@ -7,7 +7,7 @@ import { isProviderBackedTask, isTaskDone } from "./taskStatus.js";
 import { latestDashboardTasks } from "./dashboardTasks.js";
 import { buildDaySummaryModel, jiraTicketUrlsForActivities, daySummaryModelToMarkdown } from "./activitySummary.js";
 import { ACTIVITY_SYNC_PROVIDERS, timelineItemsToCsv } from "./activity.js";
-import { buildMyWorkRows } from "./workQueues.js";
+import { buildTaskRows } from "./workQueues.js";
 
 const site = "https://studio.atlassian.net";
 const connection = { id: "jira-a", provider: "jira", baseUrl: site, token: "read-only", jira: { email: "a@example.com", tokenMode: "scoped" } };
@@ -81,10 +81,10 @@ test("Jira activities and related pull requests share a project ticket summary",
   assert.deepEqual(jiraTicketUrlsForActivities([pr]), [`${site}/browse/APP-42`]);
 });
 
-test("Jira participates in activity refresh, CSV exports and My Work", () => {
+test("Jira participates in activity refresh, CSV exports and Tasks", () => {
   assert.equal(ACTIVITY_SYNC_PROVIDERS.has("jira"), true);
   assert.match(timelineItemsToCsv([{ type: "activity", value: activity() }]), /Jira/);
-  const rows = buildMyWorkRows([], [{ provider: "jira", externalId: "studio.atlassian.net:100", title: "Ship it", sortAt: 100 }], [], []);
+  const rows = buildTaskRows([], [{ provider: "jira", externalId: "studio.atlassian.net:100", title: "Ship it", sortAt: 100 }], [], []);
   assert.equal(rows[0].item.provider, "jira");
 });
 

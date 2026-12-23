@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ClipboardList, ExternalLink, GitPullRequest, Plus, RefreshCw, Search, Settings } from "lucide-react";
 
 import { EmptyState } from "@/components/common/EmptyState";
+import { SegmentedTabs } from "@/components/common/SegmentedTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -10,12 +11,22 @@ import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/lib/api";
 import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
-import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildMyWorkRows, buildReviewRows } from "@/lib/workQueues";
+import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, filterQueueRows } from "@/lib/workQueues";
 import { QueueSourceSettingsDialog } from "./QueueSourceSettingsDialog";
 
 function providerItems(results, providers) {
   return providers.flatMap((provider) => results[provider]?.items || []);
 }
+
+const allSourcesTab = { id: "all", label: "All" };
+const reviewProviderTabs = REVIEW_PROVIDERS.map((id) => ({ id, label: providerLabels[id] }));
+const reviewTabs = [allSourcesTab, ...reviewProviderTabs];
+const taskTabs = [
+  allSourcesTab,
+  { id: "station", label: "Station" },
+  ...ASSIGNMENT_PROVIDERS.map((id) => ({ id, label: providerLabels[id] })),
+  ...reviewProviderTabs,
+];
 
 export function WorkQueueView({
   queue,
@@ -30,10 +41,11 @@ export function WorkQueueView({
   const [tasks, setTasks] = useState([]);
   const [taskState, setTaskState] = useState({ loaded: false, error: "" });
   const taskLoad = useRef(null);
+  const [source, setSource] = useState("all");
   const [query, setQuery] = useState("");
   const [settingsProvider, setSettingsProvider] = useState(null);
   const searchRef = useRef(null);
-  const label = isReviews ? "reviews" : "my work";
+  const label = isReviews ? "reviews" : "tasks";
 
   const loadTasks = useCallback(() => {
     if (taskLoad.current) return taskLoad.current;
@@ -66,10 +78,11 @@ export function WorkQueueView({
     const requests = providerItems(providerResults, REVIEW_PROVIDERS);
     return isReviews
       ? buildReviewRows(requests, projects)
-      : buildMyWorkRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
+      : buildTaskRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
   }, [isReviews, projects, providerResults, tasks]);
-  const search = query.trim().toLocaleLowerCase();
-  const visibleRows = rows.filter((row) => row.searchText.toLocaleLowerCase().includes(search));
+  const visibleRows = filterQueueRows(rows, source, query);
+  const emptyLabel = isReviews ? "No review requests" : "No open tasks or assignments";
+  const emptyText = source === "all" ? `${emptyLabel}.` : `${emptyLabel} for ${providerLabels[source] || "Station"}.`;
   const warnings = providers.flatMap((provider) => providerResults[provider]?.warnings || []);
   const isRefreshing = providers.some((provider) => !providerResults[provider] || providerResults[provider].busy)
     || (!isReviews && !taskState.loaded);
@@ -85,6 +98,12 @@ export function WorkQueueView({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
       <section className="mx-auto flex max-w-4xl flex-col gap-3">
+        <SegmentedTabs
+          tabs={isReviews ? reviewTabs : taskTabs}
+          value={source}
+          onValueChange={setSource}
+          ariaLabel={isReviews ? "Review providers" : "Task sources"}
+        />
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -135,7 +154,7 @@ export function WorkQueueView({
             ))}
           </ul>
         ) : (
-          <EmptyState text={isRefreshing ? "Loading…" : search ? "No items match your search." : isReviews ? "No review requests." : "No open tasks or assignments."} />
+          <EmptyState text={isRefreshing ? "Loading…" : query.trim() ? "No items match your search." : emptyText} />
         )}
       </section>
 

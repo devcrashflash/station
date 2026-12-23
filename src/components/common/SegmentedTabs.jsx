@@ -8,6 +8,7 @@ export function SegmentedTabs({
   className,
 }) {
   function handleKeyDown(event, index) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const tabList = event.currentTarget.parentElement;
