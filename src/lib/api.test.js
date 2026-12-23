@@ -1734,3 +1734,29 @@ test("feature toggles persist independently and preserve terminal configuration"
   assert.deepEqual(await api.listActivitySettings(), { enabled: false });
   assert.equal((await api.listAiSessionSettings()).codexCli, false);
 });
+
+test("authored requests stay separate from review requests and exclude closed or merged work", async () => {
+  const repository = {
+    provider: "github",
+    connectionId: "connection_1",
+    sourceId: "acme/app",
+    sourceName: "acme/app",
+  };
+  let stored = JSON.stringify({
+    smartInboxProviderItems: [
+      { ...repository, externalId: "review", title: "Review" },
+      { ...repository, externalId: "open", title: "Open", authored: true, state: "open" },
+      { ...repository, externalId: "closed", title: "Closed", authored: true, state: "closed" },
+      { ...repository, externalId: "merged", title: "Merged", authored: true, state: "merged" },
+    ],
+  });
+  global.localStorage = {
+    getItem: () => stored,
+    setItem: (_key, value) => { stored = value; },
+  };
+
+  const work = await api.listSmartInboxProviderItems({ provider: "github", authored: true });
+  assert.deepEqual(work.items.map(({ title }) => title), ["Open"]);
+  const reviews = await api.listSmartInboxProviderItems({ provider: "github" });
+  assert.deepEqual(reviews.items.map(({ title }) => title), ["Review"]);
+});

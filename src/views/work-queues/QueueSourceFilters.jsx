@@ -29,13 +29,13 @@ export function QueueSourceFilters({ groups, selectedKeys, onToggle, onClear }) 
           </Button>
         )}
       >
-        <div className="grid gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           {!hasSources && !hasError && (
             <p className="text-sm text-muted-foreground">{isLoading ? "Loading sources…" : "No enabled sources for this tab."}</p>
           )}
           {groups.map(({ provider, sources, error }) => (
             (sources.length > 0 || error) && (
-              <fieldset key={provider} className="grid gap-2">
+              <fieldset key={provider} className="grid min-w-0 grid-cols-1 gap-2">
                 <legend className="mb-2 text-sm font-medium">{groupNames[provider]}</legend>
                 {error && <p className="text-xs text-destructive" role="status">Could not load {providerLabels[provider]} sources. {error}</p>}
                 {sources.map((source) => {
@@ -47,10 +47,10 @@ export function QueueSourceFilters({ groups, selectedKeys, onToggle, onClear }) 
                         checked={selectedKeys.includes(key)}
                         onCheckedChange={(checked) => onToggle(key, checked === true)}
                       />
-                      <span className="min-w-0 break-words text-sm">
-                        {source.sourceName}
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="block truncate" title={source.sourceName}>{source.sourceName}</span>
                         {sources.some((other) => other !== source && other.sourceName === source.sourceName) && (
-                          <span className="block text-xs text-muted-foreground">{source.connectionName}</span>
+                          <span className="block truncate text-xs text-muted-foreground" title={source.connectionName}>{source.connectionName}</span>
                         )}
                       </span>
                     </label>

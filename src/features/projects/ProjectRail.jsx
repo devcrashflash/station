@@ -1,4 +1,4 @@
-import { Activity, Bot, ClipboardList, FileSearch, GitPullRequest, Inbox, Plus, Settings } from "lucide-react";
+import { Activity, Bot, ClipboardList, FileSearch, GitBranch, GitPullRequest, Inbox, Plus, Settings } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { shortcutModifier } from "@/lib/keyboardShortcut";
@@ -19,6 +19,7 @@ export function ProjectRail({
   activeQueue,
   onShowInbox,
   onShowTasks,
+  onShowWork,
   onShowReviews,
   onAddProject,
   onShowActivity,
@@ -40,6 +41,7 @@ export function ProjectRail({
             {[
               { id: "inbox", label: "Inbox", icon: Inbox, onClick: onShowInbox, shortcut: smartInboxShortcut },
               { id: "tasks", label: "Tasks", icon: ClipboardList, onClick: onShowTasks },
+              { id: "work", label: "Work", icon: GitBranch, onClick: onShowWork },
               { id: "reviews", label: "Reviews", icon: GitPullRequest, onClick: onShowReviews },
             ].map(({ id, label, icon: Icon, onClick, shortcut }) => (
               <Button

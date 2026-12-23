@@ -62,15 +62,15 @@ export function QueueSourceSettingsDialog({ provider, onClose, onSaved }) {
       <p className="text-sm text-muted-foreground">
         New {provider === "trello" ? "boards" : provider === "jira" ? "projects" : "repositories"} are enabled automatically when discovered.
       </p>
-      <div className="mt-4 grid max-h-[55vh] gap-4 overflow-y-auto">
+      <div className="mt-4 grid max-h-[55vh] min-w-0 grid-cols-1 gap-4 overflow-y-auto">
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading sources…</p>
         ) : groups.length === 0 ? (
           <EmptyState text={`No ${provider === "trello" ? "boards" : provider === "jira" ? "projects" : "repositories"} discovered yet.`} />
         ) : groups.map((group) => (
-          <section key={group.connectionId} className="grid gap-2">
-            <h3 className="text-sm font-medium">{group.connectionName}</h3>
-            <div className="grid gap-1 rounded-md border p-2">
+          <section key={group.connectionId} className="grid min-w-0 grid-cols-1 gap-2">
+            <h3 className="truncate text-sm font-medium" title={group.connectionName}>{group.connectionName}</h3>
+            <div className="grid min-w-0 grid-cols-1 gap-1 rounded-md border p-2">
               {group.sources.map((source) => (
                 <label key={sourceKey(source)} className="flex items-center gap-3 rounded-sm px-2 py-2 hover:bg-muted/50">
                   <Checkbox
@@ -81,7 +81,7 @@ export function QueueSourceSettingsDialog({ provider, onClose, onSaved }) {
                       [sourceKey(source)]: checked === true,
                     }))}
                   />
-                  <span className="min-w-0 truncate text-sm">{source.sourceName}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm" title={source.sourceName}>{source.sourceName}</span>
                 </label>
               ))}
             </div>

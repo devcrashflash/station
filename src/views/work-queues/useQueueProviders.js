@@ -6,25 +6,28 @@ import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS } from "@/lib/workQueues";
 
 export function useQueueProviders(queue) {
   const [results, setResults] = useState({});
+  const [authoredResults, setAuthoredResults] = useState({});
   const pending = useRef(new Map());
 
-  const loadProvider = useCallback((provider, sync) => {
-    const existing = pending.current.get(provider);
+  const loadProvider = useCallback((provider, sync, authored = false) => {
+    const cacheKey = authored ? `authored:${provider}` : provider;
+    const setProviderResults = authored ? setAuthoredResults : setResults;
+    const existing = pending.current.get(cacheKey);
     if (existing) {
       // A cached read can be shared, but it does not fulfill a refresh.
-      if (sync && !existing.sync) return existing.promise.then(() => loadProvider(provider, true));
+      if (sync && !existing.sync) return existing.promise.then(() => loadProvider(provider, true, authored));
       return existing.promise;
     }
 
     function saveResult(result, busy) {
-      setResults((current) => ({
+      setProviderResults((current) => ({
         ...current,
         [provider]: { ...current[provider], ...result, busy },
       }));
     }
 
     function saveError(error, busy) {
-      setResults((current) => ({
+      setProviderResults((current) => ({
         ...current,
         [provider]: {
           ...current[provider],
@@ -43,12 +46,12 @@ export function useQueueProviders(queue) {
       async function loadSources() {
         try {
           const sources = await api.listSmartInboxProviderSources(payload);
-          setResults((current) => ({
+          setProviderResults((current) => ({
             ...current,
             [provider]: { ...current[provider], sources, sourceError: "" },
           }));
         } catch (error) {
-          setResults((current) => ({
+          setProviderResults((current) => ({
             ...current,
             [provider]: { ...current[provider], sourceError: error?.message || String(error) },
           }));
@@ -56,26 +59,26 @@ export function useQueueProviders(queue) {
       }
 
       try {
-        saveResult(await api.listSmartInboxProviderItems(payload), sync);
+        saveResult(await api.listSmartInboxProviderItems({ ...payload, authored }), sync);
       } catch (error) {
         saveError(error, sync);
       }
       await loadSources();
       if (!sync) return;
       try {
-        saveResult(await api.syncSmartInboxProviderItems(payload), false);
+        saveResult(await api.syncSmartInboxProviderItems({ ...payload, authored }), false);
       } catch (error) {
         saveError(error, false);
       }
       await loadSources();
     }
 
-    setResults((current) => ({
+    setProviderResults((current) => ({
       ...current,
       [provider]: { ...current[provider], busy: true },
     }));
-    const promise = run().finally(() => pending.current.delete(provider));
-    pending.current.set(provider, { promise, sync });
+    const promise = run().finally(() => pending.current.delete(cacheKey));
+    pending.current.set(cacheKey, { promise, sync });
     return promise;
   }, []);
 
@@ -84,10 +87,14 @@ export function useQueueProviders(queue) {
       for (const provider of ASSIGNMENT_PROVIDERS) loadProvider(provider, true);
       // Review membership is needed for deduplication. Use the existing cache here.
       for (const provider of REVIEW_PROVIDERS) loadProvider(provider, false);
-    } else if (queue === "reviews") {
-      for (const provider of REVIEW_PROVIDERS) loadProvider(provider, true);
+    } else if (queue === "reviews" || queue === "work") {
+      for (const provider of REVIEW_PROVIDERS) loadProvider(provider, true, queue === "work");
     }
   }, [queue, loadProvider]);
 
-  return { results, loadProvider };
+  const isWork = queue === "work";
+  return {
+    results: isWork ? authoredResults : results,
+    loadProvider: (provider, sync) => loadProvider(provider, sync, isWork),
+  };
 }

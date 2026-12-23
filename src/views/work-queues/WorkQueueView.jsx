@@ -11,7 +11,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/lib/api";
 import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
-import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, filterQueueRows, queueSourceKey } from "@/lib/workQueues";
+import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, buildAuthoredRows, filterQueueRows, queueSourceKey } from "@/lib/workQueues";
 import { QueueSourceFilters } from "./QueueSourceFilters";
 import { QueueSourceSettingsDialog } from "./QueueSourceSettingsDialog";
 
@@ -38,8 +38,9 @@ export function WorkQueueView({
   onOpenTask,
   onImportItem,
 }) {
-  const isReviews = queue === "reviews";
-  const providers = isReviews ? REVIEW_PROVIDERS : ASSIGNMENT_PROVIDERS;
+  const isTasks = queue === "tasks";
+  const isWork = queue === "work";
+  const providers = isTasks ? ASSIGNMENT_PROVIDERS : REVIEW_PROVIDERS;
   const [tasks, setTasks] = useState([]);
   const [taskState, setTaskState] = useState({ loaded: false, error: "" });
   const taskLoad = useRef(null);
@@ -48,7 +49,7 @@ export function WorkQueueView({
   const [query, setQuery] = useState("");
   const [settingsProvider, setSettingsProvider] = useState(null);
   const searchRef = useRef(null);
-  const label = isReviews ? "reviews" : "tasks";
+  const label = queue;
 
   const loadTasks = useCallback(() => {
     if (taskLoad.current) return taskLoad.current;
@@ -64,8 +65,8 @@ export function WorkQueueView({
   }, []);
 
   useEffect(() => {
-    if (!isReviews) loadTasks();
-  }, [isReviews, loadTasks]);
+    if (isTasks) loadTasks();
+  }, [isTasks, loadTasks]);
 
   useEffect(() => {
     function focusSearch(event) {
@@ -79,14 +80,13 @@ export function WorkQueueView({
 
   const rows = useMemo(() => {
     const requests = providerItems(providerResults, REVIEW_PROVIDERS);
-    return isReviews
-      ? buildReviewRows(requests, projects)
-      : buildTaskRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
-  }, [isReviews, projects, providerResults, tasks]);
+    if (isTasks) return buildTaskRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
+    return isWork ? buildAuthoredRows(requests, projects) : buildReviewRows(requests, projects);
+  }, [isTasks, isWork, projects, providerResults, tasks]);
   const counts = new Map([["all", rows.length]]);
   for (const row of rows) counts.set(row.source, (counts.get(row.source) || 0) + 1);
-  const tabs = (isReviews ? reviewTabs : taskTabs).map((tab) => ({ ...tab, count: counts.get(tab.id) || 0 }));
-  const filterGroups = (isReviews ? REVIEW_PROVIDERS : [...ASSIGNMENT_PROVIDERS, ...REVIEW_PROVIDERS])
+  const tabs = (isTasks ? taskTabs : reviewTabs).map((tab) => ({ ...tab, count: counts.get(tab.id) || 0 }));
+  const filterGroups = (isTasks ? [...ASSIGNMENT_PROVIDERS, ...REVIEW_PROVIDERS] : REVIEW_PROVIDERS)
     .filter((provider) => source === "all" || source === provider)
     .map((provider) => ({
       provider,
@@ -97,12 +97,12 @@ export function WorkQueueView({
   const selectedSources = filterGroups.flatMap((group) => group.sources)
     .filter((entry) => selectedSourceKeys.includes(queueSourceKey(entry)));
   const visibleRows = filterQueueRows(rows, source, query, selectedSources, connections);
-  const emptyLabel = isReviews ? "No review requests" : "No open tasks or assignments";
+  const emptyLabel = isTasks ? "No open tasks or assignments" : isWork ? "No open pull or merge requests you authored" : "No review requests";
   const emptyText = source === "all" ? `${emptyLabel}.` : `${emptyLabel} for ${providerLabels[source] || "Station"}.`;
   const noMatches = selectedSources.length ? "No items match your filters." : "No items match your search.";
   const warnings = providers.flatMap((provider) => providerResults[provider]?.warnings || []);
   const isRefreshing = providers.some((provider) => !providerResults[provider] || providerResults[provider].busy)
-    || (!isReviews && !taskState.loaded);
+    || (isTasks && !taskState.loaded);
 
   function selectTab(nextSource) {
     if (source === nextSource) return;
@@ -116,7 +116,7 @@ export function WorkQueueView({
 
   function refresh() {
     for (const provider of providers) onLoadProvider(provider, true);
-    if (!isReviews) {
+    if (isTasks) {
       loadTasks();
       for (const provider of REVIEW_PROVIDERS) onLoadProvider(provider, false);
     }
@@ -124,13 +124,13 @@ export function WorkQueueView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-      <div className="grid items-start gap-x-6 gap-y-3 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto_1fr]">
+      <div className="grid grid-cols-1 items-start gap-x-6 gap-y-3 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto_1fr]">
         <section className="flex min-w-0 flex-col gap-3" aria-label={`Search and filter ${label}`}>
           <SegmentedTabs
             tabs={tabs}
             value={source}
             onValueChange={selectTab}
-            ariaLabel={isReviews ? "Review providers" : "Task sources"}
+            ariaLabel={isTasks ? "Task sources" : isWork ? "Work providers" : "Review providers"}
           />
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
@@ -175,7 +175,7 @@ export function WorkQueueView({
           />
         )}
 
-        <section className="flex min-w-0 flex-col gap-3 lg:col-start-1 lg:row-start-2" aria-label={isReviews ? "Review requests" : "Task list"}>
+        <section className="flex min-w-0 flex-col gap-3 lg:col-start-1 lg:row-start-2" aria-label={isTasks ? "Task list" : isWork ? "Authored requests" : "Review requests"}>
           {warnings.map((warning) => (
             <p key={`${warning.provider}:${warning.connectionId || warning.connectionName}:${warning.message}`} className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
               {warning.connectionName}: {warning.message}
@@ -189,7 +189,7 @@ export function WorkQueueView({
           {visibleRows.length ? (
             <ul className="flex flex-col gap-2">
               {visibleRows.map((row) => (
-                <QueueRow key={row.key} row={row} isReviews={isReviews} onOpenTask={onOpenTask} onImportItem={onImportItem} />
+                <QueueRow key={row.key} row={row} isTaskRow={isTasks} onOpenTask={onOpenTask} onImportItem={onImportItem} />
               ))}
             </ul>
           ) : (
@@ -209,30 +209,30 @@ export function WorkQueueView({
   );
 }
 
-function QueueRow({ row, isReviews, onOpenTask, onImportItem }) {
+function QueueRow({ row, isTaskRow, onOpenTask, onImportItem }) {
   const { task, item, title, detail, url } = row;
-  const Icon = isReviews ? GitPullRequest : ClipboardList;
+  const Icon = isTaskRow ? ClipboardList : GitPullRequest;
   const content = (
     <>
-      <span className="block truncate text-sm font-medium">{title}</span>
-      <span className="mt-1 block truncate text-xs text-muted-foreground">{detail}</span>
+      <span className="block truncate text-sm font-medium" title={title}>{title}</span>
+      <span className="mt-1 block truncate text-xs text-muted-foreground" title={detail}>{detail}</span>
     </>
   );
 
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-3 rounded-md border bg-card p-3 sm:flex-nowrap">
+    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-md border bg-card p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted/50">
         <Icon className="size-4 text-muted-foreground" />
       </span>
       {task ? (
-        <button type="button" className="min-w-0 flex-1 rounded-sm text-left hover:underline" onClick={() => onOpenTask(task)}>
+        <button type="button" className="min-w-0 rounded-sm text-left hover:underline" onClick={() => onOpenTask(task)}>
           {content}
         </button>
       ) : (
-        <span className="min-w-0 flex-1">{content}</span>
+        <span className="min-w-0">{content}</span>
       )}
       {url && (
-        <div className="ml-12 flex shrink-0 items-center gap-2 sm:ml-0">
+        <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-auto">
           {!task && (
             <Button type="button" size="sm" onClick={() => onImportItem(item, url)}>
               <Plus />

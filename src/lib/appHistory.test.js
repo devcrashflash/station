@@ -16,6 +16,7 @@ import {
   replaceNavigationHistory,
   taskLocation,
   unavailableTaskFallback,
+  workLocation,
 } from "./appHistory.js";
 
 function event(overrides = {}) {
@@ -34,14 +35,15 @@ function event(overrides = {}) {
   };
 }
 
-test("the three work queues have independent history entries", () => {
+test("the queue destinations have independent history entries", () => {
   const initial = createNavigationHistory(tasksLocation());
   const inbox = pushNavigationHistory(initial, inboxLocation());
-  const reviews = pushNavigationHistory(inbox, reviewsLocation());
+  const work = pushNavigationHistory(inbox, workLocation());
+  const reviews = pushNavigationHistory(work, reviewsLocation());
 
-  assert.deepEqual(reviews.entries, [tasksLocation(), inboxLocation(), reviewsLocation()]);
+  assert.deepEqual(reviews.entries, [tasksLocation(), inboxLocation(), workLocation(), reviewsLocation()]);
   const back = moveNavigationHistory(reviews, "back");
-  assert.deepEqual(back.location, inboxLocation());
+  assert.deepEqual(back.location, workLocation());
   assert.deepEqual(moveNavigationHistory(back.history, "forward").location, reviewsLocation());
 });
 

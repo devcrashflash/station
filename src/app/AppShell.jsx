@@ -32,6 +32,7 @@ export function AppShell({
   activeQueue,
   onShowInbox,
   onShowTasks,
+  onShowWork,
   onShowReviews,
   onShowProject,
   onAddProject,
@@ -78,6 +79,7 @@ export function AppShell({
           activeQueue={activeQueue}
           onShowInbox={onShowInbox}
           onShowTasks={onShowTasks}
+          onShowWork={onShowWork}
           onShowReviews={onShowReviews}
           onAddProject={onAddProject}
           showActivity={showActivity}

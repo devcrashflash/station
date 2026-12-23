@@ -8,6 +8,10 @@ export function tasksLocation() {
   return { kind: "tasks" };
 }
 
+export function workLocation() {
+  return { kind: "work" };
+}
+
 export function reviewsLocation() {
   return { kind: "reviews" };
 }
@@ -57,6 +61,7 @@ export function appLocationKey(location) {
       return "file-search";
     case "tasks":
     case "reviews":
+    case "work":
       return location.kind;
     default:
       return "inbox";

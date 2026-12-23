@@ -37,6 +37,7 @@ import {
   reviewsLocation,
   taskLocation,
   unavailableTaskFallback,
+  workLocation,
 } from "@/lib/appHistory";
 import {
   AI_SESSIONS_DESTINATION,
@@ -239,7 +240,7 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState("accounts");
   const [utilityPage, setUtilityPage] = useState("tasks");
-  const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "tasks", "reviews"].includes(utilityPage)
+  const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "tasks", "work", "reviews"].includes(utilityPage)
     ? utilityPage
     : null;
   const { results: queueProviderResults, loadProvider: loadQueueProvider } = useQueueProviders(activeQueue);
@@ -290,6 +291,7 @@ function App() {
     if (currentUtilityPage === "agents") return agentsLocation();
     if (currentUtilityPage === "file-search") return fileSearchLocation();
     if (currentUtilityPage === "tasks") return tasksLocation();
+    if (currentUtilityPage === "work") return workLocation();
     if (currentUtilityPage === "reviews") return reviewsLocation();
     if (currentProjectId) return projectLocation(currentProjectId);
     return inboxLocation();
@@ -969,7 +971,7 @@ function App() {
     return result;
   }, [showNotice]);
 
-  const queueTitle = { inbox: "Inbox", "tasks": "Tasks", reviews: "Reviews" }[activeQueue];
+  const queueTitle = { inbox: "Inbox", tasks: "Tasks", work: "Work", reviews: "Reviews" }[activeQueue];
 
   return (
     <AppShell
@@ -994,6 +996,7 @@ function App() {
       activeQueue={activeQueue}
       onShowInbox={showDashboard}
       onShowTasks={() => navigateToLocation(tasksLocation())}
+      onShowWork={() => navigateToLocation(workLocation())}
       onShowReviews={() => navigateToLocation(reviewsLocation())}
       onShowProject={showProjectFromBreadcrumb}
       onAddProject={() => setShowProjectForm(true)}
@@ -1194,7 +1197,7 @@ function App() {
           }}
           onOpenTask={openTask}
         />
-      ) : activeQueue === "tasks" || activeQueue === "reviews" ? (
+      ) : activeQueue && activeQueue !== "inbox" ? (
         <WorkQueueView
           key={activeQueue}
           queue={activeQueue}

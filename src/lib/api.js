@@ -1282,7 +1282,7 @@ const local = {
     return [];
   },
 
-  listSmartInboxProviderItems({ provider }) {
+  listSmartInboxProviderItems({ provider, authored = false }) {
     const state = readState();
     discoverLocalSmartInboxSources(state, provider);
     const disabledSources = new Set((state.smartInboxProviderSources || [])
@@ -1298,6 +1298,8 @@ const local = {
       items: (state.smartInboxProviderItems || [])
         .filter((item) => (
           item.provider === provider &&
+          (item.authored === true) === authored &&
+          (!authored || ["open", "opened"].includes(item.state)) &&
           !disabledSources.has(`${item.connectionId}:${item.sourceId}`)
         ))
         .map((item) => ({

@@ -2299,6 +2299,7 @@ fn init_database(db: &SqliteConnection) -> rusqlite::Result<()> {
                 MIN(fetched_at), MAX(fetched_at)
          FROM smart_inbox_provider_items
          WHERE source_id IS NOT NULL AND trim(source_id) != ''
+           AND provider NOT LIKE 'authored:%'
          GROUP BY connection_id, provider, source_id",
         [],
     )?;
@@ -8182,17 +8183,18 @@ fn fetch_connection_activities(
     }
 }
 
-fn fetch_connection_review_requests(
+fn fetch_connection_queue_items(
     connection: &ConnectionRecord,
+    authored: bool,
 ) -> Result<Vec<SmartInboxReviewRequest>, String> {
     validate_connection_credentials(connection)?;
 
-    match connection.provider.as_str() {
-        "github" => fetch_github_review_requests(connection),
-        "gitlab" => fetch_gitlab_review_requests(connection),
-        "trello" => fetch_trello_assigned_cards(connection),
-        "jira" => jira_assigned_issues(connection),
-        _ => Err(format!("Unsupported provider: {}", connection.provider)),
+    match (connection.provider.as_str(), authored) {
+        ("github", _) => fetch_github_queue_items(connection, authored),
+        ("gitlab", _) => fetch_gitlab_queue_items(connection, authored),
+        ("trello", false) => fetch_trello_assigned_cards(connection),
+        ("jira", false) => jira_assigned_issues(connection),
+        _ => Err("Unsupported provider for this queue.".to_string()),
     }
 }
 
@@ -8344,53 +8346,94 @@ fn trello_assigned_card_from_json_with_context(
     })
 }
 
-fn fetch_github_review_requests(
+fn fetch_github_queue_items(
     connection: &ConnectionRecord,
+    authored: bool,
 ) -> Result<Vec<SmartInboxReviewRequest>, String> {
-    let query = "is:pr is:open user-review-requested:@me archived:false";
-    let url = format!(
-        "https://api.github.com/search/issues?q={}&sort=updated&order=desc&per_page=50",
-        percent_encode(query)
-    );
-    let json = fetch_json(
-        &url,
-        vec![
-            ("Authorization", format!("Bearer {}", connection.token)),
-            ("X-GitHub-Api-Version", "2022-11-28".to_string()),
-            ("User-Agent", "devcrashflash-station".to_string()),
-        ],
-    )?;
+    let review_query = percent_encode("is:pr is:open user-review-requested:@me archived:false");
+    let page_size = if authored { 100 } else { 50 };
+    let mut requests = Vec::new();
 
-    Ok(json
-        .get("items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| github_review_request_from_json(connection, item))
-                .collect()
-        })
-        .unwrap_or_default())
+    for page in 1.. {
+        let url = if authored {
+            format!(
+                "https://api.github.com/issues?filter=created&state=open&sort=updated&direction=desc&per_page={page_size}&page={page}"
+            )
+        } else {
+            format!(
+                "https://api.github.com/search/issues?q={review_query}&sort=updated&order=desc&per_page={page_size}"
+            )
+        };
+        let json = fetch_json(
+            &url,
+            vec![
+                ("Authorization", format!("Bearer {}", connection.token)),
+                ("X-GitHub-Api-Version", "2022-11-28".to_string()),
+                ("User-Agent", "devcrashflash-station".to_string()),
+            ],
+        )?;
+        let items = if authored {
+            json.as_array()
+        } else {
+            json["items"].as_array()
+        }
+        .ok_or("GitHub did not return a list of pull requests.")?;
+        requests.extend(items.iter().filter_map(|item| {
+            if authored {
+                github_authored_request_from_json(connection, item)
+            } else {
+                github_review_request_from_json(connection, item)
+            }
+        }));
+        if !authored || items.len() < page_size {
+            break;
+        }
+    }
+
+    Ok(requests)
 }
 
-fn fetch_gitlab_review_requests(
+fn github_authored_request_from_json(
     connection: &ConnectionRecord,
+    item: &Value,
+) -> Option<SmartInboxReviewRequest> {
+    item.get("pull_request")?.as_object()?;
+    github_review_request_from_json(connection, item)
+}
+
+fn fetch_gitlab_queue_items(
+    connection: &ConnectionRecord,
+    authored: bool,
 ) -> Result<Vec<SmartInboxReviewRequest>, String> {
     let base_url = normalize_base_url(&connection.base_url);
-    let url = format!(
-        "{base_url}/api/v4/merge_requests?scope=reviews_for_me&state=opened&order_by=updated_at&sort=desc&per_page=50&view=simple&non_archived=true"
-    );
-    let json = fetch_json(&url, vec![("PRIVATE-TOKEN", connection.token.clone())])?;
+    let scope = if authored {
+        "created_by_me"
+    } else {
+        "reviews_for_me"
+    };
+    let page_size = if authored { 100 } else { 50 };
+    let archive_filter = if authored { "" } else { "&non_archived=true" };
+    let mut requests = Vec::new();
 
-    Ok(json
-        .as_array()
-        .map(|items| {
+    for page in 1.. {
+        let url = format!(
+            "{base_url}/api/v4/merge_requests?scope={scope}&state=opened&order_by=updated_at&sort=desc&per_page={page_size}&page={page}&view=simple{archive_filter}"
+        );
+        let json = fetch_json(&url, vec![("PRIVATE-TOKEN", connection.token.clone())])?;
+        let items = json
+            .as_array()
+            .ok_or("GitLab did not return a list of merge requests.")?;
+        requests.extend(
             items
                 .iter()
-                .filter_map(|item| gitlab_review_request_from_json(connection, item))
-                .collect()
-        })
-        .unwrap_or_default())
+                .filter_map(|item| gitlab_review_request_from_json(connection, item)),
+        );
+        if !authored || items.len() < page_size {
+            break;
+        }
+    }
+
+    Ok(requests)
 }
 
 fn github_review_request_from_json(
@@ -10462,27 +10505,38 @@ fn normalize_smart_inbox_provider(provider: &str) -> Result<String, String> {
     }
 }
 
+// Cache membership and refresh failures are independent for Work and Reviews.
+fn smart_inbox_cache_key(provider: &str, authored: bool) -> String {
+    if authored {
+        format!("authored:{provider}")
+    } else {
+        provider.to_string()
+    }
+}
+
 fn list_smart_inbox_provider_items_in_db(
     db: &SqliteConnection,
     provider: &str,
+    authored: bool,
 ) -> Result<SmartInboxReviewRequestResult, String> {
+    let cache_key = smart_inbox_cache_key(provider, authored);
     let mut statement = db
         .prepare(
-            "SELECT i.provider, i.connection_id, c.name, i.source_id, i.source_name,
+            "SELECT c.provider, i.connection_id, c.name, i.source_id, i.source_name,
                     i.external_id, i.title, i.url,
                     i.context_path, i.context_detail, i.number, i.author,
                     i.review_requested_at, i.updated_at, i.created_at, i.sort_at,
                     i.sort_source, i.state
              FROM smart_inbox_provider_items i
              JOIN connections c ON c.id = i.connection_id
-             WHERE i.provider = ?1
+             WHERE i.provider = ?1 AND c.provider = ?2
                AND i.source_id IS NOT NULL
                AND i.source_name IS NOT NULL
              ORDER BY COALESCE(i.sort_at, 0) DESC, i.title ASC",
         )
         .map_err(db_error)?;
     let mut items = statement
-        .query_map(params![provider], |row| {
+        .query_map(params![cache_key, provider], |row| {
             Ok(SmartInboxReviewRequest {
                 provider: row.get(0)?,
                 connection_id: row.get(1)?,
@@ -10527,15 +10581,15 @@ fn list_smart_inbox_provider_items_in_db(
 
     let mut warning_statement = db
         .prepare(
-            "SELECT r.provider, r.connection_id, c.name, r.warning
+            "SELECT c.provider, r.connection_id, c.name, r.warning
              FROM smart_inbox_provider_sync_runs r
              JOIN connections c ON c.id = r.connection_id
-             WHERE r.provider = ?1 AND r.status = 'error' AND r.warning IS NOT NULL
+             WHERE r.provider = ?1 AND c.provider = ?2 AND r.status = 'error' AND r.warning IS NOT NULL
              ORDER BY c.name ASC",
         )
         .map_err(db_error)?;
     let warnings = warning_statement
-        .query_map(params![provider], |row| {
+        .query_map(params![cache_key, provider], |row| {
             Ok(SmartInboxReviewRequestWarning {
                 provider: row.get(0)?,
                 connection_id: row.get(1)?,
@@ -10549,15 +10603,15 @@ fn list_smart_inbox_provider_items_in_db(
 
     let mut sync_statement = db
         .prepare(
-            "SELECT r.provider, r.connection_id, c.name, r.status, r.synced_at
+            "SELECT c.provider, r.connection_id, c.name, r.status, r.synced_at
              FROM smart_inbox_provider_sync_runs r
              JOIN connections c ON c.id = r.connection_id
-             WHERE r.provider = ?1
+             WHERE r.provider = ?1 AND c.provider = ?2
              ORDER BY c.name ASC",
         )
         .map_err(db_error)?;
     let sync_runs = sync_statement
-        .query_map(params![provider], |row| {
+        .query_map(params![cache_key, provider], |row| {
             Ok(SmartInboxProviderSyncRun {
                 provider: row.get(0)?,
                 connection_id: row.get(1)?,
@@ -10581,7 +10635,9 @@ fn replace_smart_inbox_provider_items(
     db: &SqliteConnection,
     connection: &ConnectionRecord,
     items: &[SmartInboxReviewRequest],
+    authored: bool,
 ) -> Result<(), String> {
+    let cache_key = smart_inbox_cache_key(&connection.provider, authored);
     let transaction = db.unchecked_transaction().map_err(db_error)?;
     let fetched_at = now_millis();
     for item in items {
@@ -10605,10 +10661,14 @@ fn replace_smart_inbox_provider_items(
     transaction
         .execute(
             "DELETE FROM smart_inbox_provider_items WHERE connection_id = ?1 AND provider = ?2",
-            params![connection.id, connection.provider],
+            params![connection.id, cache_key],
         )
         .map_err(db_error)?;
+    let mut seen = HashSet::new();
     for item in items {
+        if !seen.insert(&item.external_id) {
+            continue;
+        }
         let enabled = transaction
             .query_row(
                 "SELECT enabled FROM smart_inbox_provider_sources
@@ -10629,7 +10689,7 @@ fn replace_smart_inbox_provider_items(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     connection.id,
-                    connection.provider,
+                    cache_key,
                     item.source_id,
                     item.source_name,
                     item.external_id,
@@ -10657,7 +10717,7 @@ fn replace_smart_inbox_provider_items(
              VALUES (?1, ?2, 'success', NULL, ?3)
              ON CONFLICT(connection_id, provider) DO UPDATE SET
                status = 'success', warning = NULL, synced_at = excluded.synced_at",
-            params![connection.id, connection.provider, fetched_at],
+            params![connection.id, cache_key, fetched_at],
         )
         .map_err(db_error)?;
     transaction.commit().map_err(db_error)
@@ -10745,8 +10805,13 @@ fn update_smart_inbox_provider_sources_in_db(
             transaction
                 .execute(
                     "DELETE FROM smart_inbox_provider_items
-                     WHERE connection_id = ?1 AND provider = ?2 AND source_id = ?3",
-                    params![change.connection_id, provider, change.source_id],
+                     WHERE connection_id = ?1 AND provider IN (?2, ?3) AND source_id = ?4",
+                    params![
+                        change.connection_id,
+                        provider,
+                        smart_inbox_cache_key(provider, true),
+                        change.source_id
+                    ],
                 )
                 .map_err(db_error)?;
         }
@@ -10759,6 +10824,7 @@ fn save_smart_inbox_provider_warning(
     db: &SqliteConnection,
     connection: &ConnectionRecord,
     message: &str,
+    authored: bool,
 ) -> Result<(), String> {
     db.execute(
         "INSERT INTO smart_inbox_provider_sync_runs
@@ -10766,7 +10832,12 @@ fn save_smart_inbox_provider_warning(
          VALUES (?1, ?2, 'error', ?3, ?4)
          ON CONFLICT(connection_id, provider) DO UPDATE SET
            status = 'error', warning = excluded.warning, synced_at = excluded.synced_at",
-        params![connection.id, connection.provider, message, now_millis()],
+        params![
+            connection.id,
+            smart_inbox_cache_key(&connection.provider, authored),
+            message,
+            now_millis()
+        ],
     )
     .map_err(db_error)?;
     Ok(())
@@ -10776,17 +10847,21 @@ fn save_smart_inbox_provider_warning(
 fn list_smart_inbox_provider_items(
     state: tauri::State<'_, AppState>,
     provider: String,
+    authored: Option<bool>,
 ) -> Result<SmartInboxReviewRequestResult, String> {
+    let authored = authored.unwrap_or(false);
     let provider = normalize_smart_inbox_provider(&provider)?;
     let db = state.db.lock().map_err(db_error)?;
-    list_smart_inbox_provider_items_in_db(&db, &provider)
+    list_smart_inbox_provider_items_in_db(&db, &provider, authored)
 }
 
 #[tauri::command]
 async fn sync_smart_inbox_provider_items(
     app_handle: tauri::AppHandle,
     provider: String,
+    authored: Option<bool>,
 ) -> Result<SmartInboxReviewRequestResult, String> {
+    let authored = authored.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let provider = normalize_smart_inbox_provider(&provider)?;
         let connections = {
@@ -10800,24 +10875,24 @@ async fn sync_smart_inbox_provider_items(
         };
 
         for connection in connections {
-            match fetch_connection_review_requests(&connection) {
+            match fetch_connection_queue_items(&connection, authored) {
                 Ok(items) => {
                     let state = app_handle.state::<AppState>();
                     let db = state.db.lock().map_err(db_error)?;
-                    replace_smart_inbox_provider_items(&db, &connection, &items)?;
+                    replace_smart_inbox_provider_items(&db, &connection, &items, authored)?;
                 }
                 Err(error) => {
                     let message = connection_test_error_message(&connection.provider, &error);
                     let state = app_handle.state::<AppState>();
                     let db = state.db.lock().map_err(db_error)?;
-                    save_smart_inbox_provider_warning(&db, &connection, &message)?;
+                    save_smart_inbox_provider_warning(&db, &connection, &message, authored)?;
                 }
             }
         }
 
         let state = app_handle.state::<AppState>();
         let db = state.db.lock().map_err(db_error)?;
-        list_smart_inbox_provider_items_in_db(&db, &provider)
+        list_smart_inbox_provider_items_in_db(&db, &provider, authored)
     })
     .await
     .map_err(|error| format!("Could not sync smart inbox provider: {error}"))?
@@ -12468,10 +12543,12 @@ mod tests {
             }),
         )
         .expect("first card");
-        replace_smart_inbox_provider_items(&db, &connection, &[first]).expect("cache first");
-        save_smart_inbox_provider_warning(&db, &connection, "offline").expect("save warning");
+        replace_smart_inbox_provider_items(&db, &connection, &[first], false).expect("cache first");
+        save_smart_inbox_provider_warning(&db, &connection, "offline", false)
+            .expect("save warning");
 
-        let stale = list_smart_inbox_provider_items_in_db(&db, "trello").expect("list stale");
+        let stale =
+            list_smart_inbox_provider_items_in_db(&db, "trello", false).expect("list stale");
         assert_eq!(stale.items.len(), 1);
         assert_eq!(stale.warnings.len(), 1);
         assert_eq!(stale.sync_runs[0].status, "error");
@@ -12485,14 +12562,92 @@ mod tests {
             }),
         )
         .expect("second card");
-        replace_smart_inbox_provider_items(&db, &connection, &[second]).expect("reconcile");
+        replace_smart_inbox_provider_items(&db, &connection, &[second], false).expect("reconcile");
 
         let refreshed =
-            list_smart_inbox_provider_items_in_db(&db, "trello").expect("list refreshed");
+            list_smart_inbox_provider_items_in_db(&db, "trello", false).expect("list refreshed");
         assert_eq!(refreshed.items.len(), 1);
         assert_eq!(refreshed.items[0].external_id, "card2");
         assert!(refreshed.warnings.is_empty());
         assert_eq!(refreshed.sync_runs[0].status, "success");
+    }
+
+    #[test]
+    fn authored_requests_have_an_independent_cache_with_shared_source_settings() {
+        let db = memory_db();
+        let connection = save_connection_in_db(
+            &db,
+            ConnectionInput {
+                id: None,
+                provider: "github".into(),
+                name: "GitHub".into(),
+                base_url: "https://github.com".into(),
+                api_key: None,
+                jira: None,
+                token: "token".into(),
+            },
+        )
+        .expect("save connection");
+        let mut item = serde_json::json!({
+            "state": "open",
+            "html_url": "https://github.com/team/app/pull/42",
+            "title": "Authored",
+            "number": 42,
+            "pull_request": { "merged_at": null }
+        });
+        let authored = github_authored_request_from_json(&connection, &item).expect("open PR");
+        let mut review = authored.clone();
+        review.title = "Review".into();
+
+        item["state"] = "closed".into();
+        assert!(github_authored_request_from_json(&connection, &item).is_none());
+        item["state"] = "open".into();
+        item["pull_request"]["merged_at"] = "2026-07-12T08:30:00Z".into();
+        assert!(github_authored_request_from_json(&connection, &item).is_none());
+        item.as_object_mut().unwrap().remove("pull_request");
+        assert!(github_authored_request_from_json(&connection, &item).is_none());
+
+        replace_smart_inbox_provider_items(&db, &connection, &[review], false).unwrap();
+        replace_smart_inbox_provider_items(&db, &connection, &[authored.clone()], true).unwrap();
+        save_smart_inbox_provider_warning(&db, &connection, "offline", true).unwrap();
+
+        let reviews = list_smart_inbox_provider_items_in_db(&db, "github", false).unwrap();
+        assert_eq!(reviews.items[0].title, "Review");
+        assert!(reviews.warnings.is_empty());
+        let work = list_smart_inbox_provider_items_in_db(&db, "github", true).unwrap();
+        assert_eq!(work.items[0].title, "Authored");
+        assert_eq!(work.items[0].provider, "github");
+        assert_eq!(work.warnings[0].message, "offline");
+
+        replace_smart_inbox_provider_items(&db, &connection, &[], true).unwrap();
+        let work = list_smart_inbox_provider_items_in_db(&db, "github", true).unwrap();
+        assert!(work.items.is_empty());
+        assert!(work.warnings.is_empty());
+        assert_eq!(
+            list_smart_inbox_provider_items_in_db(&db, "github", false)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+
+        replace_smart_inbox_provider_items(&db, &connection, &[authored], true).unwrap();
+        update_smart_inbox_provider_sources_in_db(
+            &db,
+            "github",
+            vec![SmartInboxProviderSourceChange {
+                connection_id: connection.id,
+                source_id: "team/app".into(),
+                enabled: false,
+            }],
+        )
+        .unwrap();
+        for authored in [false, true] {
+            assert!(list_smart_inbox_provider_items_in_db(&db, "github", authored)
+                .unwrap()
+                .items
+                .is_empty());
+        }
     }
 
     #[test]
@@ -12521,7 +12676,7 @@ mod tests {
         )
         .expect("card");
 
-        replace_smart_inbox_provider_items(&db, &connection, std::slice::from_ref(&card))
+        replace_smart_inbox_provider_items(&db, &connection, std::slice::from_ref(&card), false)
             .expect("initial sync");
         let sources = list_smart_inbox_provider_sources_in_db(&db, "trello").expect("sources");
         assert_eq!(sources.len(), 1);
@@ -12538,7 +12693,7 @@ mod tests {
             }],
         )
         .expect("disable source");
-        assert!(list_smart_inbox_provider_items_in_db(&db, "trello")
+        assert!(list_smart_inbox_provider_items_in_db(&db, "trello", false)
             .expect("items after disable")
             .items
             .is_empty());
@@ -12550,9 +12705,9 @@ mod tests {
                 .enabled
         );
 
-        replace_smart_inbox_provider_items(&db, &connection, std::slice::from_ref(&card))
+        replace_smart_inbox_provider_items(&db, &connection, std::slice::from_ref(&card), false)
             .expect("sync while disabled");
-        assert!(list_smart_inbox_provider_items_in_db(&db, "trello")
+        assert!(list_smart_inbox_provider_items_in_db(&db, "trello", false)
             .expect("disabled cache")
             .items
             .is_empty());
@@ -12567,9 +12722,9 @@ mod tests {
             }],
         )
         .expect("enable source");
-        replace_smart_inbox_provider_items(&db, &connection, &[card]).expect("sync enabled");
+        replace_smart_inbox_provider_items(&db, &connection, &[card], false).expect("sync enabled");
         assert_eq!(
-            list_smart_inbox_provider_items_in_db(&db, "trello")
+            list_smart_inbox_provider_items_in_db(&db, "trello", false)
                 .expect("enabled cache")
                 .items
                 .len(),
@@ -12658,7 +12813,7 @@ mod tests {
                 &format!("{url}-unlinked"),
                 "Unlinked",
             );
-            replace_smart_inbox_provider_items(&db, &connection, &[linked, unlinked])
+            replace_smart_inbox_provider_items(&db, &connection, &[linked, unlinked], false)
                 .expect("cache provider items");
             db.execute(
                 "INSERT INTO task_links
@@ -12684,8 +12839,8 @@ mod tests {
                 .expect("link newer task");
             }
 
-            let result =
-                list_smart_inbox_provider_items_in_db(&db, provider).expect("list provider items");
+            let result = list_smart_inbox_provider_items_in_db(&db, provider, false)
+                .expect("list provider items");
             assert_eq!(result.items.len(), 2);
             let linked = result
                 .items

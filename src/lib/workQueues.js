@@ -99,6 +99,15 @@ export function buildReviewRows(requests, projects) {
   )).sort(newestFirst);
 }
 
+export function buildAuthoredRows(requests, projects) {
+  return requests.map((item) => providerRow(
+    item,
+    item.linkedTask,
+    projects,
+    item.updatedAt ?? item.createdAt,
+  )).sort(newestFirst);
+}
+
 export function queueSourceKey({ provider, connectionId, sourceId }) {
   return JSON.stringify([provider, connectionId, sourceId]);
 }
