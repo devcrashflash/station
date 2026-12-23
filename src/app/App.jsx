@@ -169,6 +169,7 @@ function App() {
   const appUpdater = useAppUpdater();
   const [projects, setProjects] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
+  const [projectQueueTabs, setProjectQueueTabs] = useState({});
   const [tasks, setTasks] = useState([]);
   const [resources, setResources] = useState([]);
   const [localResources, setLocalResources] = useState([]);
@@ -243,7 +244,9 @@ function App() {
   const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "tasks", "work", "reviews"].includes(utilityPage)
     ? utilityPage
     : null;
-  const { results: queueProviderResults, loadProvider: loadQueueProvider } = useQueueProviders(activeQueue);
+  const projectQueueTab = projectQueueTabs[selectedProjectId] || "tasks";
+  const projectRequestQueue = !selectedTask && selectedProjectId && projectQueueTab !== "tasks" ? projectQueueTab : null;
+  const { results: queueProviderResults, loadProvider: loadQueueProvider } = useQueueProviders(activeQueue || projectRequestQueue);
   const showActivity = utilityPage === "activity";
   const showAiAgents = utilityPage === "agents";
   const showFileSearch = utilityPage === "file-search";
@@ -562,6 +565,10 @@ function App() {
           if (shouldOpen) await workspaceTabsApi.activate("main");
           return;
         }
+        if (destination === SMART_INBOX_DESTINATION) {
+          const snapshot = await workspaceTabsApi.list();
+          if (!active || (snapshot.activeTabId === "main" && currentAppLocation().kind === "inbox")) return;
+        }
         flushSync(() => {
           if (destination === AI_SESSIONS_DESTINATION && aiSessionsVisible) {
             navigateToLocation(agentsLocation());
@@ -594,8 +601,10 @@ function App() {
         event.preventDefault();
       } else if (isWorkspaceShortcut(event, "i")) {
         event.preventDefault();
-        navigateToLocation(inboxLocation());
-        setSmartInboxFocusRequestKey((current) => current + 1);
+        if (currentAppLocation().kind !== "inbox") {
+          navigateToLocation(inboxLocation());
+          setSmartInboxFocusRequestKey((current) => current + 1);
+        }
       } else if (aiSessionsVisible && isWorkspaceShortcut(event, "b")) {
         event.preventDefault();
         navigateToLocation(agentsLocation());
@@ -972,6 +981,12 @@ function App() {
   }, [showNotice]);
 
   const queueTitle = { inbox: "Inbox", tasks: "Tasks", work: "Work", reviews: "Reviews" }[activeQueue];
+  const queueSubtitle = {
+    inbox: "Capture notes, links, and files to organize later.",
+    tasks: "Keep track of your open tasks and assignments across projects.",
+    work: "Follow the pull requests and merge requests you have opened.",
+    reviews: "Find pull requests and merge requests waiting for your review.",
+  }[activeQueue];
 
   return (
     <AppShell
@@ -981,6 +996,7 @@ function App() {
       selectedTask={selectedTask}
       selectedTaskProject={selectedTaskProject}
       title={queueTitle || (showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined)}
+      subtitle={queueSubtitle}
       breadcrumbPage={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
       isFileSearchSelected={showFileSearch}
       showFileSearch={fileSearchEnabled}
@@ -1149,6 +1165,11 @@ function App() {
       ) : selectedProject ? (
         <ProjectWorkspaceView
           project={selectedProject}
+          activeTab={projectQueueTab}
+          onTabChange={(tab) => setProjectQueueTabs((current) => ({ ...current, [selectedProject.id]: tab }))}
+          providerResults={queueProviderResults}
+          onRefreshProvider={(provider) => loadQueueProvider(provider, true)}
+          onImportRequest={(_, url) => submitSmartInput(url, selectedProject.id).catch(reportError)}
           taskSearchFocusRequestKey={taskSearchFocusRequestKey}
           onCreateTask={(title, body) => submitSmartInput(
             [title, body].filter(Boolean).join("\n\n"),
@@ -1179,7 +1200,7 @@ function App() {
           }}
           onDisconnectResource={async (id) => {
             await api.disconnectResource({ id });
-            await refreshProject(selectedProject.id);
+            setResources((current) => current.filter((resource) => resource.id !== id));
           }}
           onChooseLocalResourceDirectory={() => api.chooseLocalResourceDirectory()}
           onSaveLocalResource={async (payload) => {
@@ -1214,6 +1235,7 @@ function App() {
         />
       ) : (
         <InboxView
+          projects={projects}
           smartInboxTodos={smartInboxTodos}
           smartInputFocusRequestKey={smartInboxFocusRequestKey}
           calendarSidebar={(

@@ -23,7 +23,7 @@ test("review request subtitle labels provider numbers", () => {
       repoPath: "group/app",
       number: "17",
     }),
-    "group/app · !17 · Work GitLab",
+    "group/app · !17",
   );
 });
 
@@ -37,11 +37,11 @@ test("review request subtitle shows the ordering timestamp when available", () =
       sortAt: Date.UTC(2026, 6, 13, 9, 30),
       sortSource: "review_requested",
     }),
-    /^owner\/repo · #42 · GitHub · Review requested /,
+    /^owner\/repo · #42 · Review requested /,
   );
 });
 
-test("trello card subtitle shows board, list, and connection", () => {
+test("trello card subtitle shows board and list without the connection name", () => {
   assert.equal(
     reviewRequestSubtitle({
       provider: "trello",
@@ -49,6 +49,6 @@ test("trello card subtitle shows board, list, and connection", () => {
       contextPath: "Studio",
       contextDetail: "Doing",
     }),
-    "Studio · Doing · Work Trello",
+    "Studio · Doing",
   );
 });

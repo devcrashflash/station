@@ -1024,6 +1024,7 @@ struct SmartInboxReviewRequest {
     connection_name: String,
     source_id: String,
     source_name: String,
+    source_short_link: Option<String>,
     external_id: String,
     title: String,
     url: String,
@@ -2172,6 +2173,7 @@ fn init_database(db: &SqliteConnection) -> rusqlite::Result<()> {
             sort_source TEXT NOT NULL,
             state TEXT NOT NULL,
             fetched_at INTEGER NOT NULL,
+            source_short_link TEXT,
             PRIMARY KEY(connection_id, provider, external_id)
         );
 
@@ -2284,6 +2286,12 @@ fn init_database(db: &SqliteConnection) -> rusqlite::Result<()> {
     add_column_if_missing(db, "connections", "api_key", "TEXT")?;
     add_column_if_missing(db, "smart_inbox_provider_items", "source_id", "TEXT")?;
     add_column_if_missing(db, "smart_inbox_provider_items", "source_name", "TEXT")?;
+    add_column_if_missing(
+        db,
+        "smart_inbox_provider_items",
+        "source_short_link",
+        "TEXT",
+    )?;
     db.execute(
         "UPDATE smart_inbox_provider_items
          SET source_id = context_path, source_name = context_path
@@ -8206,18 +8214,18 @@ fn fetch_trello_assigned_cards(
         .as_deref()
         .ok_or_else(|| "Trello API key is required.".to_string())?;
     let url = format!(
-        "https://api.trello.com/1/members/me/cards?filter=open&fields=id,name,shortLink,shortUrl,url,closed,dateLastActivity,idBoard,idList&board=true&board_fields=name&list=true&list_fields=name,closed&key={}&token={}",
+        "https://api.trello.com/1/members/me/cards?filter=open&fields=id,name,shortLink,shortUrl,url,closed,dateLastActivity,idBoard,idList&board=true&board_fields=name,shortLink&list=true&list_fields=name,closed&key={}&token={}",
         percent_encode(api_key),
         percent_encode(&connection.token)
     );
     let json = fetch_json(&url, Vec::new())?;
     let boards_url = format!(
-        "https://api.trello.com/1/members/me/boards?filter=all&fields=id,name&lists=all&list_fields=id,name,closed&key={}&token={}",
+        "https://api.trello.com/1/members/me/boards?filter=all&fields=id,name,shortLink&lists=all&list_fields=id,name,closed&key={}&token={}",
         percent_encode(api_key),
         percent_encode(&connection.token)
     );
     let boards_json = fetch_json(&boards_url, Vec::new())?;
-    let (board_names, list_metadata) = trello_board_and_list_metadata(&boards_json);
+    let (board_metadata, list_metadata) = trello_board_and_list_metadata(&boards_json);
 
     Ok(json
         .as_array()
@@ -8228,7 +8236,7 @@ fn fetch_trello_assigned_cards(
                     trello_assigned_card_from_json_with_context(
                         connection,
                         item,
-                        &board_names,
+                        &board_metadata,
                         &list_metadata,
                     )
                 })
@@ -8243,15 +8251,27 @@ struct TrelloListMetadata {
     closed: bool,
 }
 
+#[derive(Debug, Clone)]
+struct TrelloBoardMetadata {
+    name: Option<String>,
+    short_link: Option<String>,
+}
+
 fn trello_board_and_list_metadata(
     json: &Value,
-) -> (HashMap<String, String>, HashMap<String, TrelloListMetadata>) {
-    let mut board_names = HashMap::new();
+) -> (HashMap<String, TrelloBoardMetadata>, HashMap<String, TrelloListMetadata>) {
+    let mut board_metadata = HashMap::new();
     let mut list_metadata = HashMap::new();
 
     for board in json.as_array().into_iter().flatten() {
-        if let (Some(id), Some(name)) = (json_string(board, "id"), json_string(board, "name")) {
-            board_names.insert(id, name);
+        if let Some(id) = json_string(board, "id") {
+            board_metadata.insert(
+                id,
+                TrelloBoardMetadata {
+                    name: json_string(board, "name"),
+                    short_link: json_string(board, "shortLink"),
+                },
+            );
         }
         for list in board
             .get("lists")
@@ -8272,7 +8292,7 @@ fn trello_board_and_list_metadata(
         }
     }
 
-    (board_names, list_metadata)
+    (board_metadata, list_metadata)
 }
 
 #[cfg(test)]
@@ -8286,7 +8306,7 @@ fn trello_assigned_card_from_json(
 fn trello_assigned_card_from_json_with_context(
     connection: &ConnectionRecord,
     item: &Value,
-    board_names: &HashMap<String, String>,
+    board_metadata: &HashMap<String, TrelloBoardMetadata>,
     list_metadata: &HashMap<String, TrelloListMetadata>,
 ) -> Option<SmartInboxReviewRequest> {
     let list = json_string(item, "idList").and_then(|id| list_metadata.get(&id));
@@ -8313,9 +8333,12 @@ fn trello_assigned_card_from_json_with_context(
     let updated_at =
         json_string(item, "dateLastActivity").and_then(|value| parse_rfc3339_millis(&value));
     let source_id = json_string(item, "idBoard")?;
+    let board = board_metadata.get(&source_id);
     let source_name = json_path_string(item, &["board", "name"])
-        .or_else(|| board_names.get(&source_id).cloned())
+        .or_else(|| board.and_then(|board| board.name.clone()))
         .unwrap_or_else(|| source_id.clone());
+    let source_short_link = json_path_string(item, &["board", "shortLink"])
+        .or_else(|| board.and_then(|board| board.short_link.clone()));
 
     Some(SmartInboxReviewRequest {
         provider: "trello".to_string(),
@@ -8323,6 +8346,7 @@ fn trello_assigned_card_from_json_with_context(
         connection_name: connection.name.clone(),
         source_id,
         source_name: source_name.clone(),
+        source_short_link,
         external_id,
         title,
         url,
@@ -8412,13 +8436,12 @@ fn fetch_gitlab_queue_items(
         "reviews_for_me"
     };
     let page_size = if authored { 100 } else { 50 };
-    let archive_filter = if authored { "" } else { "&non_archived=true" };
     let mut requests = Vec::new();
 
     for page in 1.. {
         // GitLab's simple view omits the author needed by the Reviews creator filter.
         let url = format!(
-            "{base_url}/api/v4/merge_requests?scope={scope}&state=opened&order_by=updated_at&sort=desc&per_page={page_size}&page={page}{archive_filter}"
+            "{base_url}/api/v4/merge_requests?scope={scope}&state=opened&order_by=updated_at&sort=desc&per_page={page_size}&page={page}&non_archived=true"
         );
         let json = fetch_json(&url, vec![("PRIVATE-TOKEN", connection.token.clone())])?;
         let items = json
@@ -8442,6 +8465,9 @@ fn github_review_request_from_json(
     item: &Value,
 ) -> Option<SmartInboxReviewRequest> {
     if json_string(item, "state")?.to_ascii_lowercase() != "open" {
+        return None;
+    }
+    if item["repository"]["archived"].as_bool() == Some(true) {
         return None;
     }
     if json_path_string(item, &["pull_request", "merged_at"]).is_some() {
@@ -8470,6 +8496,7 @@ fn github_review_request_from_json(
         connection_name: connection.name.clone(),
         source_id: repo_path.clone(),
         source_name: repo_path.clone(),
+        source_short_link: None,
         external_id: format!("{repo_path}#{number}"),
         title: json_string(item, "title").unwrap_or_else(|| format!("{repo_path} PR #{number}")),
         url,
@@ -8515,6 +8542,7 @@ fn gitlab_review_request_from_json(
         connection_name: connection.name.clone(),
         source_id: repo_path.clone(),
         source_name: repo_path.clone(),
+        source_short_link: None,
         external_id: format!("{repo_path}!{number}"),
         title: json_string(item, "title").unwrap_or_else(|| format!("{repo_path} MR !{number}")),
         url,
@@ -10527,7 +10555,7 @@ fn list_smart_inbox_provider_items_in_db(
                     i.external_id, i.title, i.url,
                     i.context_path, i.context_detail, i.number, i.author,
                     i.review_requested_at, i.updated_at, i.created_at, i.sort_at,
-                    i.sort_source, i.state
+                    i.sort_source, i.state, i.source_short_link
              FROM smart_inbox_provider_items i
              JOIN connections c ON c.id = i.connection_id
              WHERE i.provider = ?1 AND c.provider = ?2
@@ -10544,6 +10572,7 @@ fn list_smart_inbox_provider_items_in_db(
                 connection_name: row.get(2)?,
                 source_id: row.get(3)?,
                 source_name: row.get(4)?,
+                source_short_link: row.get(18)?,
                 external_id: row.get(5)?,
                 title: row.get(6)?,
                 url: row.get(7)?,
@@ -10686,8 +10715,8 @@ fn replace_smart_inbox_provider_items(
                 "INSERT INTO smart_inbox_provider_items
                  (connection_id, provider, source_id, source_name, external_id, title, url, context_path, context_detail,
                   number, author, review_requested_at, updated_at, created_at, sort_at,
-                  sort_source, state, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                  sort_source, state, fetched_at, source_short_link)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     connection.id,
                     cache_key,
@@ -10707,6 +10736,7 @@ fn replace_smart_inbox_provider_items(
                     item.sort_source,
                     item.state,
                     fetched_at,
+                    item.source_short_link,
                 ],
             )
             .map_err(db_error)?;
@@ -12325,6 +12355,7 @@ mod tests {
             connection_name: connection.name.clone(),
             source_id: format!("{}-source", connection.provider),
             source_name: format!("{} source", connection.provider),
+            source_short_link: None,
             external_id: external_id.to_string(),
             title: title.to_string(),
             url: url.to_string(),
@@ -12343,7 +12374,7 @@ mod tests {
     }
 
     #[test]
-    fn github_review_request_normalization_excludes_closed_and_merged_items() {
+    fn github_queue_normalization_excludes_closed_merged_and_archived_requests() {
         let connection = connection_record("github", None, "token");
         let open = serde_json::json!({
             "html_url": "https://github.com/owner/repo/pull/42",
@@ -12371,6 +12402,13 @@ mod tests {
             "title": "Merged review",
             "pull_request": { "merged_at": "2026-07-12T08:35:00Z" }
         });
+        let archived = serde_json::json!({
+            "html_url": "https://github.com/dantleech/phpcr-migrations-bundle/pull/19",
+            "number": 19,
+            "state": "open",
+            "repository": { "archived": true },
+            "pull_request": { "merged_at": null }
+        });
 
         let request = github_review_request_from_json(&connection, &open).expect("open request");
 
@@ -12385,6 +12423,8 @@ mod tests {
         assert!(request.updated_at.is_some());
         assert!(github_review_request_from_json(&connection, &closed).is_none());
         assert!(github_review_request_from_json(&connection, &merged).is_none());
+        assert!(github_review_request_from_json(&connection, &archived).is_none());
+        assert!(github_authored_request_from_json(&connection, &archived).is_none());
     }
 
     #[test]
@@ -12443,7 +12483,7 @@ mod tests {
             "closed": false,
             "dateLastActivity": "2026-07-12T08:30:00Z",
             "idBoard": "board-studio",
-            "board": { "name": "Studio" },
+            "board": { "name": "Studio", "shortLink": "studioShort" },
             "list": { "name": "Doing", "closed": false }
         });
         let archived_list = serde_json::json!({
@@ -12466,6 +12506,7 @@ mod tests {
         let item = trello_assigned_card_from_json(&connection, &open).expect("open card");
         assert_eq!(item.source_id, "board-studio");
         assert_eq!(item.source_name, "Studio");
+        assert_eq!(item.source_short_link.as_deref(), Some("studioShort"));
         assert_eq!(item.external_id, "abc123");
         assert_eq!(item.context_path.as_deref(), Some("Studio"));
         assert_eq!(item.context_detail.as_deref(), Some("Doing"));
@@ -12482,9 +12523,10 @@ mod tests {
             "id": "card128", "name": "Unknown list", "shortUrl": "https://trello.com/c/unknown",
             "closed": false, "idBoard": "board-lookup", "idList": "list-unknown"
         });
-        let (board_names, list_metadata) = trello_board_and_list_metadata(&serde_json::json!([{
+        let (board_metadata, list_metadata) = trello_board_and_list_metadata(&serde_json::json!([{
             "id": "board-lookup",
             "name": "Resolved board",
+            "shortLink": "lookupShort",
             "lists": [
                 { "id": "list-doing", "name": "Doing", "closed": false },
                 { "id": "list-archived", "name": "Archived", "closed": true }
@@ -12493,24 +12535,25 @@ mod tests {
         let looked_up = trello_assigned_card_from_json_with_context(
             &connection,
             &without_embedded_board,
-            &board_names,
+            &board_metadata,
             &list_metadata,
         )
         .expect("card with looked-up board");
         assert_eq!(looked_up.source_name, "Resolved board");
+        assert_eq!(looked_up.source_short_link.as_deref(), Some("lookupShort"));
         assert_eq!(looked_up.context_path.as_deref(), Some("Resolved board"));
         assert_eq!(looked_up.context_detail.as_deref(), Some("Doing"));
         assert!(trello_assigned_card_from_json_with_context(
             &connection,
             &archived_without_embedded_list,
-            &board_names,
+            &board_metadata,
             &list_metadata,
         )
         .is_none());
         assert!(trello_assigned_card_from_json_with_context(
             &connection,
             &missing_list_metadata,
-            &board_names,
+            &board_metadata,
             &list_metadata,
         )
         .is_some());
@@ -12540,7 +12583,7 @@ mod tests {
             &serde_json::json!({
                 "id": "card1", "name": "First", "shortUrl": "https://trello.com/c/first",
                 "closed": false, "dateLastActivity": "2026-07-12T08:30:00Z",
-                "idBoard": "board-work", "board": { "name": "Work" }
+                "idBoard": "board-work", "board": { "name": "Work", "shortLink": "workShort" }
             }),
         )
         .expect("first card");
@@ -12551,6 +12594,8 @@ mod tests {
         let stale =
             list_smart_inbox_provider_items_in_db(&db, "trello", false).expect("list stale");
         assert_eq!(stale.items.len(), 1);
+        assert_eq!(stale.items[0].source_id, "board-work");
+        assert_eq!(stale.items[0].source_short_link.as_deref(), Some("workShort"));
         assert_eq!(stale.warnings.len(), 1);
         assert_eq!(stale.sync_runs[0].status, "error");
 

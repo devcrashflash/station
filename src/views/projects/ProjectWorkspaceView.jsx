@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Plus, Search } from "lucide-react";
+import { Plus, RefreshCw, Search } from "lucide-react";
 
+import { EmptyState } from "@/components/common/EmptyState";
 import { Modal } from "@/components/common/Modal";
-import { Panel } from "@/components/common/Panel";
+import { SegmentedTabs } from "@/components/common/SegmentedTabs";
+import { SidebarLayout } from "@/components/common/SidebarLayout";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,12 +17,27 @@ import {
   ProjectSettingsPanel,
 } from "@/features/projects/ProjectSettingsPanel";
 import { ResourcesPanel } from "@/features/resources/ResourcesPanel";
-import { TaskList } from "@/features/tasks/TaskList";
+import { TaskList, TaskRow } from "@/features/tasks/TaskList";
+import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
+import { filterProjectRequests } from "@/lib/queueProjects";
 import { filterTasksByTitle, preserveTaskOrder } from "@/lib/taskSearch";
+import { REVIEW_PROVIDERS, buildAuthoredRows, buildReviewRows, filterQueueRows } from "@/lib/workQueues";
+import { QueueRowActions, openProviderItem } from "@/views/work-queues/QueueRow";
+
+const projectTabs = [
+  { id: "tasks", label: "Tasks" },
+  { id: "work", label: "Work" },
+  { id: "reviews", label: "Reviews" },
+];
 
 export function ProjectWorkspaceView({
   project,
+  activeTab,
+  onTabChange,
+  providerResults,
+  onRefreshProvider,
+  onImportRequest,
   taskSearchFocusRequestKey = 0,
   tasks,
   resources,
@@ -30,6 +47,7 @@ export function ProjectWorkspaceView({
   onRefresh,
   onUpdateProject,
   onUpdateProjectConnections,
+  onDisconnectResource,
   onChooseLocalResourceDirectory,
   onSaveLocalResource,
   onDeleteLocalResource,
@@ -44,6 +62,8 @@ export function ProjectWorkspaceView({
   const taskSearchInputRef = useRef(null);
   const taskOrderRef = useRef({ projectId: null, taskIds: [] });
   const shortcutKey = shortcutModifier();
+  const showTasks = activeTab === "tasks";
+  const searchLabel = `Search ${activeTab}`;
   const orderedTasks = useMemo(() => {
     const previousTaskIds = taskOrderRef.current.projectId === project.id
       ? taskOrderRef.current.taskIds
@@ -59,10 +79,21 @@ export function ProjectWorkspaceView({
     () => filterTasksByTitle(orderedTasks, taskSearchQuery),
     [orderedTasks, taskSearchQuery],
   );
+  const projectRequests = useMemo(() => {
+    if (showTasks) return [];
+    const items = REVIEW_PROVIDERS.flatMap((provider) => providerResults[provider]?.items || []);
+    const rows = activeTab === "work" ? buildAuthoredRows(items, [project]) : buildReviewRows(items, [project]);
+    return filterProjectRequests(rows, project, resources);
+  }, [activeTab, project, providerResults, resources, showTasks]);
+  const visibleRequests = filterQueueRows(projectRequests, "all", taskSearchQuery);
+  const requestWarnings = showTasks ? [] : REVIEW_PROVIDERS.flatMap((provider) => providerResults[provider]?.warnings || []);
+  const isLoadingRequests = !showTasks && REVIEW_PROVIDERS.some(
+    (provider) => !providerResults[provider] || providerResults[provider].busy,
+  );
 
   useEffect(() => {
     setTaskSearchQuery("");
-  }, [project.id]);
+  }, [project.id, activeTab]);
 
   useEffect(() => {
     if (taskSearchFocusRequestKey <= 0) return undefined;
@@ -88,56 +119,85 @@ export function ProjectWorkspaceView({
 
   return (
     <>
-      <div className="grid flex-1 gap-6 overflow-y-auto p-6 [scrollbar-gutter:stable] xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <Panel
-            title="Tasks"
-            icon={ClipboardList}
-            headerAction={(
-              <Button type="button" size="sm" onClick={() => setCreatingTaskFor(project.id)}>
-                <Plus />
-                New task
-              </Button>
-            )}
-          >
-            <div className="relative mb-3">
+      <SidebarLayout>
+        <section className="flex min-w-0 flex-col gap-3" aria-label="Project tasks">
+          <SegmentedTabs tabs={projectTabs} value={activeTab} onValueChange={onTabChange} ariaLabel="Project tasks and requests" />
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={taskSearchInputRef}
                 className="pl-9 pr-16"
                 type="search"
                 value={taskSearchQuery}
-                placeholder="Search tasks"
-                aria-label="Search tasks"
+                placeholder={searchLabel}
+                aria-label={searchLabel}
                 onChange={(event) => setTaskSearchQuery(event.target.value)}
               />
-              <Kbd className="absolute right-3 top-1/2 -translate-y-1/2">{shortcutKey} F</Kbd>
+              <Kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">{shortcutKey} F</Kbd>
             </div>
+            {showTasks ? (
+              <Button type="button" onClick={() => setCreatingTaskFor(project.id)}>
+                <Plus />
+                New task
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label={`Refresh project ${activeTab}`}
+                title={`Refresh project ${activeTab}`}
+                disabled={isLoadingRequests}
+                onClick={() => REVIEW_PROVIDERS.forEach(onRefreshProvider)}
+              >
+                <RefreshCw className={isLoadingRequests ? "animate-spin" : undefined} />
+              </Button>
+            )}
+          </div>
+          {showTasks ? (
             <TaskList
               tasks={visibleTasks}
               onOpenTask={onOpenTask}
               onUpdateTask={onUpdateTask}
               emptyText={tasks.length ? "No tasks match your search." : "No tasks yet."}
             />
-          </Panel>
-        </div>
+          ) : (
+            <>
+              {requestWarnings.map((warning) => (
+                <p key={`${warning.provider}:${warning.connectionId || warning.connectionName}:${warning.message}`} className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="status">
+                  {warning.connectionName}: {warning.message}
+                </p>
+              ))}
+              {visibleRequests.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  {visibleRequests.map((row) => (
+                    <ProjectRequestRow key={row.key} row={row} onOpenTask={onOpenTask} onImportItem={onImportRequest} />
+                  ))}
+                </div>
+              ) : (
+                <EmptyState text={isLoadingRequests
+                  ? "Loading…"
+                  : taskSearchQuery.trim() ? "No requests match your search." : "No matching requests for this project."} />
+              )}
+            </>
+          )}
+        </section>
 
-        <div className="flex min-w-0 flex-col gap-6">
+        <aside className="flex min-w-0 flex-col gap-6" aria-label="Project sidebar">
           <ProjectSettingsPanel
             project={project}
             connections={connections}
             projectConnectionIds={projectConnectionIds}
             onEdit={() => setIsEditorOpen(true)}
           />
-          <ResourcesPanel
-            resources={resources}
-          />
+          <ResourcesPanel resources={resources} />
           <LocalResourcesPanel localResources={localResources} />
           <Button type="button" variant="outline" onClick={onRefresh}>
             Refresh project
           </Button>
-        </div>
-      </div>
+        </aside>
+      </SidebarLayout>
 
       {isNewTaskOpen && (
         <NewTaskDialog onClose={() => setCreatingTaskFor(null)} onCreate={onCreateTask} />
@@ -145,19 +205,47 @@ export function ProjectWorkspaceView({
 
       {isEditorOpen && (
         <ProjectEditorDialog
+          key={project.id}
           project={project}
           connections={connections}
           projectConnectionIds={projectConnectionIds}
           localResources={localResources}
+          resources={resources}
           onClose={() => setIsEditorOpen(false)}
           onUpdateProject={onUpdateProject}
           onUpdateProjectConnections={onUpdateProjectConnections}
           onChooseLocalResourceDirectory={onChooseLocalResourceDirectory}
           onSaveLocalResource={onSaveLocalResource}
           onDeleteLocalResource={onDeleteLocalResource}
+          onDisconnectResource={onDisconnectResource}
         />
       )}
     </>
+  );
+}
+
+function ProjectRequestRow({ row, onOpenTask, onImportItem }) {
+  const { item, task: linkedTask, source, title, url } = row;
+  const task = {
+    title,
+    sourceUrl: url,
+    sourceProvider: source,
+    sourceKind: source === "gitlab" ? "merge_request" : "pull_request",
+    status: item.state || linkedTask?.status || "open",
+  };
+  const openRequest = () => {
+    if (linkedTask) onOpenTask(linkedTask);
+    else if (url) openProviderItem(url);
+  };
+
+  return (
+    <TaskRow
+      task={task}
+      readonly
+      onOpenTask={openRequest}
+      openLabel={linkedTask ? "Open task detail" : `Open in ${providerLabels[source]}`}
+      actions={(url || linkedTask) && <QueueRowActions row={row} onOpenTask={onOpenTask} onImportItem={onImportItem} />}
+    />
   );
 }
 

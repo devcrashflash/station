@@ -2,11 +2,9 @@ import { useEffect, useState } from "react";
 import { Inbox } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppBreadcrumb } from "@/features/navigation/AppBreadcrumb";
 import { ProjectRail } from "@/features/projects/ProjectRail";
-import { shortcutModifier } from "@/lib/keyboardShortcut";
 
 const NOTICE_TIMEOUT_MS = 4000;
 
@@ -17,6 +15,7 @@ export function AppShell({
   selectedTask,
   selectedTaskProject,
   title,
+  subtitle,
   breadcrumbPage,
   isActivitySelected,
   isAgentsSelected,
@@ -45,7 +44,6 @@ export function AppShell({
   children,
 }) {
   const [isNoticeHeld, setIsNoticeHeld] = useState(false);
-  const shortcutKey = shortcutModifier();
 
   useEffect(() => {
     if (!notice || isNoticeHeld) {
@@ -103,6 +101,7 @@ export function AppShell({
               <h1 className="truncate text-xl font-semibold">
                 {title || (selectedTask ? selectedTask.title : selectedProject?.name)}
               </h1>
+              {subtitle && <p className="truncate text-sm text-muted-foreground">{subtitle}</p>}
             </div>
             <div className="flex items-center gap-2">
               {notice && (
@@ -123,11 +122,10 @@ export function AppShell({
                 type="button"
                 variant="outline"
                 onClick={onShowSmartInbox}
-                title={`Capture to Inbox with ${shortcutKey} I`}
+                title="Capture to Inbox"
               >
                 <Inbox />
                 Capture
-                <Kbd>{shortcutKey} I</Kbd>
               </Button>
             </div>
           </header>

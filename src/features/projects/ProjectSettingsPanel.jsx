@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ProjectColorPicker } from "@/features/projects/ProjectColorPicker";
 import { ProjectLocalResourcesEditor } from "@/features/resources/LocalResourcesPanel";
+import { ProjectConnectedResourcesEditor } from "@/features/resources/ResourcesPanel";
 import { providerLabels } from "@/lib/domain";
 import { getProjectInitial, normalizeProjectColor } from "@/lib/projectAvatar";
 
@@ -202,7 +203,7 @@ function ProjectConnectionsEditor({
   );
 }
 
-const tabTriggerClassName = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm";
+const tabTriggerClassName = "flex-[1_0_auto] whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm";
 const tabContentClassName = "mt-4 max-h-[min(65vh,36rem)] overflow-y-auto pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function ProjectEditorDialog({
@@ -210,23 +211,26 @@ export function ProjectEditorDialog({
   connections,
   projectConnectionIds,
   localResources,
+  resources,
   onClose,
   onUpdateProject,
   onUpdateProjectConnections,
   onChooseLocalResourceDirectory,
   onSaveLocalResource,
   onDeleteLocalResource,
+  onDisconnectResource,
 }) {
   return (
     <Modal title="Edit project" onClose={onClose} contentClassName="sm:max-w-2xl">
-      <TabsPrimitive.Root defaultValue="project">
+      <TabsPrimitive.Root defaultValue="project" className="min-w-0">
         <TabsPrimitive.List
-          className="grid grid-cols-3 rounded-lg bg-muted p-1"
+          className="flex min-w-0 overflow-x-auto rounded-lg bg-muted p-1"
           aria-label="Project editing sections"
         >
           <TabsPrimitive.Trigger className={tabTriggerClassName} value="project">Project</TabsPrimitive.Trigger>
           <TabsPrimitive.Trigger className={tabTriggerClassName} value="connections">Connections</TabsPrimitive.Trigger>
           <TabsPrimitive.Trigger className={tabTriggerClassName} value="local-resources">Local resources</TabsPrimitive.Trigger>
+          <TabsPrimitive.Trigger className={tabTriggerClassName} value="connected-resources">Connected resources</TabsPrimitive.Trigger>
         </TabsPrimitive.List>
         <TabsPrimitive.Content className={tabContentClassName} value="project">
           <ProjectEditor project={project} onSave={onUpdateProject} />
@@ -245,6 +249,13 @@ export function ProjectEditorDialog({
             onChooseDirectory={onChooseLocalResourceDirectory}
             onSaveLocalResource={onSaveLocalResource}
             onDeleteLocalResource={onDeleteLocalResource}
+          />
+        </TabsPrimitive.Content>
+        <TabsPrimitive.Content className={tabContentClassName} value="connected-resources">
+          <ProjectConnectedResourcesEditor
+            resources={resources}
+            projectName={project.name}
+            onDisconnect={onDisconnectResource}
           />
         </TabsPrimitive.Content>
       </TabsPrimitive.Root>

@@ -553,6 +553,7 @@ fn jira_assigned_issue_from_json(
         connection_name: c.name.clone(),
         source_id: jira_identity(c, f["project"]["id"].as_str()?),
         source_name: f["project"]["name"].as_str()?.into(),
+        source_short_link: None,
         external_id: jira_identity(c, issue["id"].as_str()?),
         title: f["summary"].as_str()?.into(),
         url: jira_url(c, key),

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { ClipboardList, ExternalLink, Eye, GitPullRequest, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { RefreshCw, Search, Settings } from "lucide-react";
 
 import { EmptyState } from "@/components/common/EmptyState";
 import { SegmentedTabs } from "@/components/common/SegmentedTabs";
+import { SidebarLayout } from "@/components/common/SidebarLayout";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/lib/api";
+import { useQueueProjects } from "@/features/projects/useQueueProjects";
 import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
 import {
@@ -23,6 +24,7 @@ import {
   matchingReviewCreators,
   queueSourceKey,
 } from "@/lib/workQueues";
+import { QueueRow } from "./QueueRow";
 import { QueueSourceFilters } from "./QueueSourceFilters";
 import { QueueSourceSettingsDialog } from "./QueueSourceSettingsDialog";
 
@@ -61,6 +63,7 @@ export function WorkQueueView({
   const [selectedCreatorKeys, setSelectedCreatorKeys] = useState([]);
   const [query, setQuery] = useState("");
   const [settingsProvider, setSettingsProvider] = useState(null);
+  const [projectRefreshKey, setProjectRefreshKey] = useState(0);
   const searchRef = useRef(null);
   const label = queue;
 
@@ -96,6 +99,7 @@ export function WorkQueueView({
     if (isTasks) return buildTaskRows(tasks, providerItems(providerResults, ASSIGNMENT_PROVIDERS), requests, projects);
     return isWork ? buildAuthoredRows(requests, projects) : buildReviewRows(requests, projects);
   }, [isTasks, isWork, projects, providerResults, tasks]);
+  const projectForEntry = useQueueProjects(projects, rows, projectRefreshKey);
   const counts = new Map([["all", rows.length]]);
   for (const row of rows) counts.set(row.source, (counts.get(row.source) || 0) + 1);
   const tabs = (isTasks ? taskTabs : reviewTabs).map((tab) => ({ ...tab, count: counts.get(tab.id) || 0 }));
@@ -183,6 +187,7 @@ export function WorkQueueView({
   }
 
   function refresh() {
+    setProjectRefreshKey((key) => key + 1);
     for (const provider of providers) onLoadProvider(provider, true);
     if (isTasks) {
       loadTasks();
@@ -191,8 +196,8 @@ export function WorkQueueView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-      <div className="grid grid-cols-1 items-start gap-x-6 gap-y-3 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto_1fr]">
+    <>
+      <SidebarLayout className="gap-y-3 lg:grid-rows-[auto_1fr]">
         <section className="flex min-w-0 flex-col gap-3" aria-label={`Search and filter ${label}`}>
           <SegmentedTabs
             tabs={tabs}
@@ -259,14 +264,14 @@ export function WorkQueueView({
           {visibleRows.length ? (
             <ul className="flex flex-col gap-2">
               {visibleRows.map((row) => (
-                <QueueRow key={row.key} row={row} isTaskRow={isTasks} onOpenTask={onOpenTask} onImportItem={onImportItem} />
+                <QueueRow key={row.key} project={projectForEntry(row)} row={row} isTaskRow={isTasks} onOpenTask={onOpenTask} onImportItem={onImportItem} />
               ))}
             </ul>
           ) : (
             <EmptyState text={isRefreshing ? "Loading…" : query.trim() || hasFilters ? noMatches : emptyText} />
           )}
         </section>
-      </div>
+      </SidebarLayout>
 
       {settingsProvider && (
         <QueueSourceSettingsDialog
@@ -275,78 +280,6 @@ export function WorkQueueView({
           onSaved={(provider) => onLoadProvider(provider, true)}
         />
       )}
-    </div>
-  );
-}
-
-function QueueRow({ row, isTaskRow, onOpenTask, onImportItem }) {
-  const { task, item, title, detail, url } = row;
-  const Icon = isTaskRow ? ClipboardList : GitPullRequest;
-  const content = (
-    <>
-      <span className="block truncate text-sm font-medium" title={title}>{title}</span>
-      <span className="mt-1 block truncate text-xs text-muted-foreground" title={detail}>{detail}</span>
     </>
   );
-
-  return (
-    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-md border bg-card p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted/50">
-        <Icon className="size-4 text-muted-foreground" />
-      </span>
-      {task ? (
-        <button type="button" className="min-w-0 rounded-sm text-left hover:underline" onClick={() => onOpenTask(task)}>
-          {content}
-        </button>
-      ) : (
-        <span className="min-w-0">{content}</span>
-      )}
-      {(url || task) && (
-        <div className="col-start-2 flex flex-wrap items-center justify-end gap-2 sm:col-start-auto">
-          {task ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`View task ${task.title}`}
-              onClick={() => onOpenTask(task)}
-            >
-              <Eye />
-              {url ? "View task" : "View"}
-            </Button>
-          ) : (
-            <Button type="button" size="sm" onClick={() => onImportItem(item, url)}>
-              <Plus />
-              Assign project
-            </Button>
-          )}
-          {url && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              title={`Open in ${providerLabels[item.provider]}`}
-              aria-label={`View ${title} in ${providerLabels[item.provider]}`}
-              onClick={() => openProviderItem(url)}
-            >
-              <ExternalLink />
-              View
-            </Button>
-          )}
-        </div>
-      )}
-    </li>
-  );
-}
-
-async function openProviderItem(url) {
-  if (window.__TAURI_INTERNALS__) {
-    try {
-      await openUrl(url);
-      return;
-    } catch {
-      // Use the webview fallback when the native opener is unavailable.
-    }
-  }
-  window.open(url, "_blank", "noreferrer");
 }

@@ -1,6 +1,9 @@
 import { FileText, Pencil, Plus, Trash2 } from "lucide-react";
 
+import { QueueProjectIcon } from "@/features/projects/QueueProjectIcon";
+import { useQueueProjects } from "@/features/projects/useQueueProjects";
 import { EmptyState } from "@/components/common/EmptyState";
+import { SidebarLayout } from "@/components/common/SidebarLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -9,6 +12,7 @@ import { selectableActivationProps } from "@/lib/selectableActivation";
 import { cn } from "@/lib/utils";
 
 export function InboxView({
+  projects,
   smartInboxTodos,
   smartInputFocusRequestKey,
   onSubmit,
@@ -18,40 +22,35 @@ export function InboxView({
   onDeleteTodo,
   calendarSidebar,
 }) {
+  const projectForEntry = useQueueProjects(projects, smartInboxTodos);
   const todos = [...smartInboxTodos].sort((a, b) => b.createdAt - a.createdAt);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-      <div className="mx-auto grid max-w-7xl items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="flex min-w-0 flex-col gap-5">
-          <div>
-            <h2 className="text-3xl font-semibold">Capture work from anywhere</h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-              Add a task, paste a Trello or Jira link, or route a pull request to a project and task.
-            </p>
-          </div>
-          <SmartInput
-            large
-            placeholder="Capture a note, paste a link, or drop a file..."
-            focusRequestKey={smartInputFocusRequestKey}
-            onSubmit={onSubmit}
-            onFileDrop={onFileDrop}
-          />
-          <SmartInboxTodoList
-            todos={todos}
-            onEditTodo={onEditTodo}
-            onOpenTodo={onOpenTodo}
-            onDeleteTodo={onDeleteTodo}
-            emptyText="No captures to process."
-          />
-        </section>
-        {calendarSidebar}
-      </div>
-    </div>
+    <SidebarLayout>
+      <section className="flex min-w-0 flex-col gap-5">
+        <SmartInput
+          large
+          placeholder="Capture a note, paste a link, or drop a file..."
+          focusRequestKey={smartInputFocusRequestKey}
+          onSubmit={onSubmit}
+          onFileDrop={onFileDrop}
+        />
+        <SmartInboxTodoList
+          projectForEntry={projectForEntry}
+          todos={todos}
+          onEditTodo={onEditTodo}
+          onOpenTodo={onOpenTodo}
+          onDeleteTodo={onDeleteTodo}
+          emptyText="No captures to process."
+        />
+      </section>
+      {calendarSidebar}
+    </SidebarLayout>
   );
 }
 
 function SmartInboxTodoList({
+  projectForEntry,
   todos = [],
   onEditTodo,
   onOpenTodo,
@@ -66,6 +65,7 @@ function SmartInboxTodoList({
         <SmartInboxTodoItem
           key={todo.id}
           todo={todo}
+          project={projectForEntry(todo)}
           onEditTodo={onEditTodo}
           onOpenTodo={onOpenTodo}
           onDeleteTodo={onDeleteTodo}
@@ -75,7 +75,7 @@ function SmartInboxTodoList({
   );
 }
 
-function SmartInboxTodoItem({ todo, onEditTodo, onOpenTodo, onDeleteTodo }) {
+function SmartInboxTodoItem({ todo, project, onEditTodo, onOpenTodo, onDeleteTodo }) {
   const isMissing = todo.kind === "file" && todo.fileMissing;
   const canCreateTask = Boolean(onOpenTodo) && !isMissing;
   const subtitle = todoSubtitle(todo);
@@ -87,9 +87,7 @@ function SmartInboxTodoItem({ todo, onEditTodo, onOpenTodo, onDeleteTodo }) {
         isMissing && "border-destructive/30 bg-destructive/5",
       )}
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-md border bg-muted/40">
-        <FileText className={cn("size-4 text-muted-foreground", isMissing && "text-destructive")} />
-      </span>
+      <QueueProjectIcon project={project} fallback={FileText} className={cn("size-10 border", isMissing && !project && "text-destructive")} />
       <button
         {...selectableActivationProps}
         type="button"
