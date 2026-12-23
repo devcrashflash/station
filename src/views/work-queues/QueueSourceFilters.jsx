@@ -31,7 +31,7 @@ export function QueueSourceFilters({ groups, selectedKeys, onToggle, onClear }) 
       >
         <div className="grid min-w-0 grid-cols-1 gap-4">
           {!hasSources && !hasError && (
-            <p className="text-sm text-muted-foreground">{isLoading ? "Loading sources…" : "No enabled sources for this tab."}</p>
+            <p className="text-sm text-muted-foreground">{isLoading ? "Loading sources…" : "No sources with matching results."}</p>
           )}
           {groups.map(({ provider, sources, error }) => (
             (sources.length > 0 || error) && (

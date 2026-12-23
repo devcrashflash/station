@@ -120,26 +120,49 @@ function urlHost(url) {
   }
 }
 
-function rowMatchesSource(row, source, connectionHosts) {
-  if (row.source !== source.provider) return false;
-  if (row.item) return queueSourceKey(row.item) === queueSourceKey(source);
+function repoMatchKey(provider, host, path) {
+  const repoPath = provider === "github" ? path.toLowerCase() : path;
+  return `repo:${JSON.stringify([provider, host, repoPath])}`;
+}
+
+function rowSourceMatchKey(row) {
+  if (row.item) return `item:${queueSourceKey(row.item)}`;
 
   const taskUrl = row.task?.sourceUrl;
-  if (!taskUrl || !REVIEW_PROVIDERS.includes(row.source)) return false;
+  if (!taskUrl || !REVIEW_PROVIDERS.includes(row.source)) return null;
   const { repoUrl } = parseSmartInput(taskUrl);
-  if (!repoUrl || urlHost(repoUrl) !== connectionHosts.get(source.connectionId)) return false;
-  const repoPath = new URL(repoUrl).pathname.slice(1);
-  return row.source === "github"
-    ? repoPath.toLowerCase() === source.sourceId.toLowerCase()
-    : repoPath === source.sourceId;
+  if (!repoUrl) return null;
+  const { host, pathname } = new URL(repoUrl);
+  return repoMatchKey(row.source, host, pathname.slice(1));
+}
+
+function sourceMatchKeys(source, connectionHosts) {
+  const itemKey = `item:${queueSourceKey(source)}`;
+  const host = connectionHosts.get(source.connectionId);
+  return host && REVIEW_PROVIDERS.includes(source.provider)
+    ? [itemKey, repoMatchKey(source.provider, host, source.sourceId)]
+    : [itemKey];
+}
+
+function queueConnectionHosts(connections) {
+  return new Map(connections.map(({ id, baseUrl }) => [id, urlHost(baseUrl)]));
+}
+
+export function matchingQueueSources(rows, sources, connections) {
+  const rowKeys = new Set(rows.map(rowSourceMatchKey));
+  const connectionHosts = queueConnectionHosts(connections);
+  return sources.filter((source) => (
+    source.enabled && sourceMatchKeys(source, connectionHosts).some((key) => rowKeys.has(key))
+  ));
 }
 
 export function filterQueueRows(rows, source, query, selectedSources = [], connections = []) {
   const search = query.trim().toLocaleLowerCase();
-  const connectionHosts = new Map(connections.map(({ id, baseUrl }) => [id, urlHost(baseUrl)]));
+  const connectionHosts = queueConnectionHosts(connections);
+  const selectedKeys = new Set(selectedSources.flatMap((entry) => sourceMatchKeys(entry, connectionHosts)));
   return rows.filter((row) => (
     (source === "all" || row.source === source)
     && (!search || row.searchText.toLocaleLowerCase().includes(search))
-    && (!selectedSources.length || selectedSources.some((selection) => rowMatchesSource(row, selection, connectionHosts)))
+    && (!selectedKeys.size || selectedKeys.has(rowSourceMatchKey(row)))
   ));
 }

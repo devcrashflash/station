@@ -11,7 +11,16 @@ import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/lib/api";
 import { providerLabels } from "@/lib/domain";
 import { isPrimarySearchShortcut, shortcutModifier } from "@/lib/keyboardShortcut";
-import { ASSIGNMENT_PROVIDERS, REVIEW_PROVIDERS, buildTaskRows, buildReviewRows, buildAuthoredRows, filterQueueRows, queueSourceKey } from "@/lib/workQueues";
+import {
+  ASSIGNMENT_PROVIDERS,
+  REVIEW_PROVIDERS,
+  buildAuthoredRows,
+  buildReviewRows,
+  buildTaskRows,
+  filterQueueRows,
+  matchingQueueSources,
+  queueSourceKey,
+} from "@/lib/workQueues";
 import { QueueSourceFilters } from "./QueueSourceFilters";
 import { QueueSourceSettingsDialog } from "./QueueSourceSettingsDialog";
 
@@ -86,17 +95,37 @@ export function WorkQueueView({
   const counts = new Map([["all", rows.length]]);
   for (const row of rows) counts.set(row.source, (counts.get(row.source) || 0) + 1);
   const tabs = (isTasks ? taskTabs : reviewTabs).map((tab) => ({ ...tab, count: counts.get(tab.id) || 0 }));
-  const filterGroups = (isTasks ? [...ASSIGNMENT_PROVIDERS, ...REVIEW_PROVIDERS] : REVIEW_PROVIDERS)
-    .filter((provider) => source === "all" || source === provider)
-    .map((provider) => ({
-      provider,
-      sources: (providerResults[provider]?.sources || []).filter((entry) => entry.enabled),
-      error: providerResults[provider]?.sourceError,
-      loading: !providerResults[provider]?.sources && !providerResults[provider]?.sourceError,
-    }));
+  const tabRows = useMemo(() => filterQueueRows(rows, source, query), [rows, source, query]);
+  const filterGroups = useMemo(() => {
+    const filterProviders = isTasks ? [...ASSIGNMENT_PROVIDERS, ...REVIEW_PROVIDERS] : REVIEW_PROVIDERS;
+    const sources = matchingQueueSources(
+      tabRows,
+      filterProviders.flatMap((provider) => providerResults[provider]?.sources || []),
+      connections,
+    );
+    return filterProviders.filter((provider) => source === "all" || source === provider)
+      .map((provider) => ({
+        provider,
+        sources: sources.filter((entry) => entry.provider === provider),
+        error: providerResults[provider]?.sourceError,
+        loading: !providerResults[provider]?.sources && !providerResults[provider]?.sourceError,
+      }));
+  }, [connections, isTasks, providerResults, source, tabRows]);
+  const availableKeys = useMemo(
+    () => new Set(filterGroups.flatMap((group) => group.sources.map(queueSourceKey))),
+    [filterGroups],
+  );
+
+  useEffect(() => {
+    setSelectedSourceKeys((current) => {
+      const available = current.filter((key) => availableKeys.has(key));
+      return available.length === current.length ? current : available;
+    });
+  }, [availableKeys]);
+
   const selectedSources = filterGroups.flatMap((group) => group.sources)
     .filter((entry) => selectedSourceKeys.includes(queueSourceKey(entry)));
-  const visibleRows = filterQueueRows(rows, source, query, selectedSources, connections);
+  const visibleRows = filterQueueRows(tabRows, "all", "", selectedSources, connections);
   const emptyLabel = isTasks ? "No open tasks or assignments" : isWork ? "No open pull or merge requests you authored" : "No review requests";
   const emptyText = source === "all" ? `${emptyLabel}.` : `${emptyLabel} for ${providerLabels[source] || "Station"}.`;
   const noMatches = selectedSources.length ? "No items match your filters." : "No items match your search.";
@@ -169,7 +198,7 @@ export function WorkQueueView({
         {filterGroups.length > 0 && (
           <QueueSourceFilters
             groups={filterGroups}
-            selectedKeys={selectedSourceKeys}
+              selectedKeys={selectedSources.map(queueSourceKey)}
             onToggle={toggleSource}
             onClear={() => setSelectedSourceKeys([])}
           />

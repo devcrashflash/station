@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildTaskRows, buildReviewRows, filterQueueRows } from "./workQueues.js";
+import { buildTaskRows, buildReviewRows, filterQueueRows, matchingQueueSources } from "./workQueues.js";
 
 const projects = [{ id: "p1", name: "Launchpad" }];
 
@@ -91,4 +91,24 @@ test("specific source filters match queue connections and standalone repository 
   ]);
   assert.deepEqual(filterQueueRows(rows, "gitlab", "", [trelloSource, gitlabSource], connections).map((row) => row.task.id), ["matching"]);
   assert.deepEqual(filterQueueRows(rows, "all", "missing", [trelloSource], connections), []);
+});
+
+test("the sidebar only offers enabled sources with rows in the current queue and search", () => {
+  const github = { provider: "github", connectionId: "github-a", enabled: true };
+  const reviewOnly = { ...github, sourceId: "team/review-only", externalId: "team/review-only#1", title: "Review PR" };
+  const taskRepo = { ...github, sourceId: "team/tasks" };
+  const trello = { provider: "trello", connectionId: "trello-a", sourceId: "board-1", enabled: true };
+  const disabled = { ...trello, sourceId: "board-2", enabled: false };
+  const connections = [{ id: "github-a", baseUrl: "https://github.com" }];
+  const sources = [reviewOnly, taskRepo, trello, disabled];
+  const tasks = buildTaskRows(
+    [{ id: "task-1", title: "Fix build", sourceProvider: "github", sourceUrl: "https://github.com/team/tasks/issues/42" }],
+    [{ ...trello, title: "Write summary" }, { ...disabled, title: "Disabled card" }],
+    [reviewOnly],
+    projects,
+  );
+
+  assert.deepEqual(matchingQueueSources(tasks, sources, connections), [taskRepo, trello]);
+  assert.deepEqual(matchingQueueSources(filterQueueRows(tasks, "all", "summary"), sources, connections), [trello]);
+  assert.deepEqual(matchingQueueSources(buildReviewRows([reviewOnly], projects), sources, connections), [reviewOnly]);
 });
