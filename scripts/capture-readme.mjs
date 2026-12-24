@@ -164,7 +164,7 @@ try {
   const heroPath = join(OUTPUT_DIR, "station-overview.png");
   await screenshot(heroPath);
 
-  // 1. Open the global overlay and capture a pull request for the Smart Inbox.
+  // 1. Open the global overlay and capture a pull request for the Inbox.
   const workflowOverlayUrl = new URL(DEMO_URL);
   workflowOverlayUrl.searchParams.set("demo", "readme");
   workflowOverlayUrl.searchParams.set("quick-capture", "1");
@@ -184,16 +184,17 @@ try {
     input.focus();
   })()`);
   await frame(10, 80);
-  const addToInboxButton = `document.querySelector('[aria-label="Add to Smart Inbox"]')`;
+  const addToInboxButton = `document.querySelector('[aria-label="Add to Inbox"]')`;
   await moveCursor(addToInboxButton);
   await frame(4, 80);
   await click(addToInboxButton);
   await frame(5, 80);
 
-  // 2. Move into Station's dashboard.
+  // 2. Open Inbox in Station.
   await command("Page.navigate", { url: DEMO_URL });
   await command("Emulation.setDeviceMetricsOverride", VIEWPORT);
   await delay(1000);
+  await click(`document.querySelector('nav[aria-label="Work queues"] button[title^="Inbox"]')`);
   await frame(10, 80);
 
   // 3. Promote the captured pull request into the Launchpad project.

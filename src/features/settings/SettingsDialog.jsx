@@ -107,7 +107,6 @@ const settingsSections = [
   { id: "commands", label: "Commands", description: "AI Prompts & CLI Commands", icon: Signpost },
   { id: "review", label: "Review", description: "Pull and merge request reviews", icon: GitPullRequest },
   { id: "ai-sessions", label: "AI Sessions", description: "Runners and refresh rate", icon: Bot },
-  { id: "directories", label: "Directories", description: "Local source folders", icon: FolderOpen },
   { id: "file-search", label: "File Search", description: "Starting directory and favorites", icon: FolderOpen },
   { id: "quick-capture", label: "Quick Capture", description: "Global capture overlay", icon: Keyboard },
   { id: "activity", label: "Activity", description: "Activity navigation", icon: Activity },
@@ -128,7 +127,6 @@ const aiSessionSourceGroups = Array.from(
 export function SettingsDialog({
   connections,
   aiPrompts,
-  directories,
   browserSettings,
   commandSettings,
   fileSearchEnabled,
@@ -155,8 +153,6 @@ export function SettingsDialog({
   onSaveAiPrompt,
   onDeleteAiPrompt,
   onChooseDirectory,
-  onSaveDirectory,
-  onDeleteDirectory,
   onSaveBrowserSettings,
   onSaveCommandSettings,
   onSaveAiSessionSettings,
@@ -186,8 +182,6 @@ export function SettingsDialog({
   const [aiPromptText, setAiPromptText] = useState("");
   const [editingAiPromptId, setEditingAiPromptId] = useState(null);
   const [aiPromptEditorMode, setAiPromptEditorMode] = useState(null);
-  const [isChoosingDirectory, setIsChoosingDirectory] = useState(false);
-  const [directoryNotice, setDirectoryNotice] = useState("");
   const [browserBundleId, setBrowserBundleId] = useState(browserSettings?.browserBundleId || "");
   const [browserNotice, setBrowserNotice] = useState("");
   const visibleSections = settingsSections.filter((section) => detectedAiSources.length > 0 || !["commands", "ai-sessions"].includes(section.id));
@@ -459,37 +453,6 @@ export function SettingsDialog({
             )}
 
             {activeTab === "file-search" && <FileSearchSettings enabled={fileSearchEnabled} onEnabledChange={onFileSearchEnabledChange} />}
-
-            {activeTab === "directories" && (
-              <DirectoriesTab
-                directories={directories}
-                isChoosing={isChoosingDirectory}
-                notice={directoryNotice}
-                onChooseDirectory={async () => {
-                  setIsChoosingDirectory(true);
-                  setDirectoryNotice("");
-                  try {
-                    const path = await onChooseDirectory();
-                    if (!path) return;
-                    await onSaveDirectory({ path });
-                    setDirectoryNotice("Directory saved.");
-                  } catch (error) {
-                    setDirectoryNotice(error?.message || String(error));
-                  } finally {
-                    setIsChoosingDirectory(false);
-                  }
-                }}
-                onDeleteDirectory={async (id) => {
-                  setDirectoryNotice("");
-                  try {
-                    await onDeleteDirectory(id);
-                    setDirectoryNotice("Directory removed.");
-                  } catch (error) {
-                    setDirectoryNotice(error?.message || String(error));
-                  }
-                }}
-              />
-            )}
 
             {activeTab === "browser" && (
               <BrowserTab
@@ -1743,51 +1706,6 @@ function SettingsMenuButton({ section, active, onClick }) {
         <span className="truncate text-xs">{section.description}</span>
       </span>
     </button>
-  );
-}
-
-function DirectoriesTab({ directories, isChoosing, notice, onChooseDirectory, onDeleteDirectory }) {
-  return (
-    <div className="grid gap-4">
-      <FieldSet className="gap-4 rounded-lg border p-4">
-        <FieldLegend className="mb-0 px-1">Configured directories</FieldLegend>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">{directories.length} configured</p>
-          <Button type="button" variant="outline" disabled={isChoosing} onClick={onChooseDirectory}>
-            <FolderOpen className="size-4" />
-            {isChoosing ? "Choosing..." : "Choose directory"}
-          </Button>
-        </div>
-
-        {directories.length === 0 ? (
-          <EmptyState text="No directories configured." />
-        ) : (
-          <div className="flex flex-col gap-2">
-            {directories.map((directory) => (
-              <div key={directory.id} className="flex min-w-0 items-center gap-2 rounded-md border p-3">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{directory.name}</p>
-                  <p className="truncate text-xs text-blue-700 dark:text-blue-300">{directory.path}</p>
-                </div>
-                <Button
-                  className="shrink-0"
-                  size="icon-xs"
-                  variant="ghost"
-                  type="button"
-                  title="Remove directory"
-                  onClick={() => onDeleteDirectory(directory.id)}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </FieldSet>
-
-      {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
-    </div>
   );
 }
 

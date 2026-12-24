@@ -476,7 +476,7 @@ export function QuickCapture() {
               {isSaved ? (
                 <div className="flex flex-1 items-center justify-center gap-2 self-stretch text-sm font-medium">
                   <CheckCircle2 className="size-5 text-emerald-600" aria-hidden="true" />
-                  Captured to Smart Inbox
+                  Captured to Inbox
                 </div>
               ) : (
                 <>
@@ -485,13 +485,13 @@ export function QuickCapture() {
                     ref={inputRef}
                     className="max-h-24 min-h-16 resize-none border-0 bg-transparent p-2 text-base shadow-none focus-visible:ring-0 dark:bg-transparent"
                     value={value}
-                    placeholder="Capture something for your Smart Inbox..."
+                    placeholder="Capture something for your Inbox..."
                     aria-label="Quick capture"
                     disabled={isSaving}
                     onChange={(event) => setValue(event.target.value)}
                     onKeyDown={handleInboxKeyDown}
                   />
-                  <Button className="mt-1" type="submit" size="icon" disabled={!canSubmit} aria-label="Add to Smart Inbox">
+                  <Button className="mt-1" type="submit" size="icon" disabled={!canSubmit} aria-label="Add to Inbox">
                     {isSaving ? <LoaderCircle className="animate-spin" /> : <Plus />}
                   </Button>
                 </>

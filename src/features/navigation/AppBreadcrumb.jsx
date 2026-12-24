@@ -16,7 +16,7 @@ export function AppBreadcrumb({ project, task, taskProject, page, onShowInbox, o
         <BreadcrumbItem className="min-w-0">
           <BreadcrumbLink asChild>
             <button className="truncate" type="button" onClick={onShowInbox}>
-              Smart inbox
+              Inbox
             </button>
           </BreadcrumbLink>
         </BreadcrumbItem>

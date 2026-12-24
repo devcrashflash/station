@@ -553,6 +553,7 @@ fn jira_assigned_issue_from_json(
         connection_name: c.name.clone(),
         source_id: jira_identity(c, f["project"]["id"].as_str()?),
         source_name: f["project"]["name"].as_str()?.into(),
+        source_short_link: None,
         external_id: jira_identity(c, issue["id"].as_str()?),
         title: f["summary"].as_str()?.into(),
         url: jira_url(c, key),
@@ -1566,9 +1567,9 @@ mod tests {
         let c = connection("studio");
         save(&db, &c);
         let item = jira_assigned_issue_from_json(&c, &issue()).unwrap();
-        replace_smart_inbox_provider_items(&db, &c, &[item]).unwrap();
-        save_smart_inbox_provider_warning(&db, &c, "Jira returned 429").unwrap();
-        let cached = list_smart_inbox_provider_items_in_db(&db, "jira").unwrap();
+        replace_smart_inbox_provider_items(&db, &c, &[item], false).unwrap();
+        save_smart_inbox_provider_warning(&db, &c, "Jira returned 429", false).unwrap();
+        let cached = list_smart_inbox_provider_items_in_db(&db, "jira", false).unwrap();
         assert_eq!(cached.items.len(), 1);
         assert_eq!(cached.items[0].external_id, "studio.atlassian.net:100");
         assert!(cached.warnings[0].message.contains("429"));
@@ -1586,9 +1587,10 @@ mod tests {
             &db,
             &c,
             &[jira_assigned_issue_from_json(&c, &issue()).unwrap()],
+            false,
         )
         .unwrap();
-        assert!(list_smart_inbox_provider_items_in_db(&db, "jira")
+        assert!(list_smart_inbox_provider_items_in_db(&db, "jira", false)
             .unwrap()
             .items
             .is_empty());

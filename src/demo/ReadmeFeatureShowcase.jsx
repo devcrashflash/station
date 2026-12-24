@@ -50,7 +50,7 @@ const TERMINAL_PANES = [
       ["$", "pnpm test"],
       ["", ""],
       ["green", "✔ parses GitHub pull request links"],
-      ["green", "✔ builds a unified Smart Inbox feed"],
+      ["green", "✔ keeps review requests in the review queue"],
       ["green", "✔ opens review diffs with saved drafts"],
       ["green", "✔ restores terminal pane layouts"],
       ["", ""],

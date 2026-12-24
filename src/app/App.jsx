@@ -29,12 +29,15 @@ import {
   appHistoryShortcutDirection,
   createNavigationHistory,
   inboxLocation,
+  tasksLocation,
   moveNavigationHistory,
   projectLocation,
   pushNavigationHistory,
   replaceNavigationHistory,
+  reviewsLocation,
   taskLocation,
   unavailableTaskFallback,
+  workLocation,
 } from "@/lib/appHistory";
 import {
   AI_SESSIONS_DESTINATION,
@@ -70,6 +73,9 @@ import {
   normalizeLifecycleSettings,
 } from "@/lib/lifecycleSettings";
 import { InboxView } from "@/views/inbox/InboxView";
+import { InboxCalendar } from "@/views/inbox/InboxCalendar";
+import { WorkQueueView } from "@/views/work-queues/WorkQueueView";
+import { useQueueProviders } from "@/views/work-queues/useQueueProviders";
 import { ActivityView, useActivityData } from "@/views/activity/ActivityView";
 import { ProjectWorkspaceView } from "@/views/projects/ProjectWorkspaceView";
 import { TaskDetailView } from "@/views/tasks/TaskDetailView";
@@ -163,6 +169,7 @@ function App() {
   const appUpdater = useAppUpdater();
   const [projects, setProjects] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
+  const [projectQueueTabs, setProjectQueueTabs] = useState({});
   const [tasks, setTasks] = useState([]);
   const [resources, setResources] = useState([]);
   const [localResources, setLocalResources] = useState([]);
@@ -170,7 +177,6 @@ function App() {
   const [shellReady, setShellReady] = useState(false);
   const [calendarAccounts, setCalendarAccounts] = useState([]);
   const [aiPrompts, setAiPrompts] = useState([]);
-  const [directories, setDirectories] = useState([]);
   const [browserSettings, setBrowserSettings] = useState({
     detectedBrowserBundleId: null,
     browserBundleId: null,
@@ -215,7 +221,6 @@ function App() {
     registered: false,
     error: null,
   });
-  const [recentDirectoryFiles, setRecentDirectoryFiles] = useState([]);
   const [smartInboxTodos, setSmartInboxTodos] = useState([]);
   const [editingSmartInboxTodo, setEditingSmartInboxTodo] = useState(null);
   const [projectConnectionIds, setProjectConnectionIds] = useState([]);
@@ -235,7 +240,13 @@ function App() {
   const [aiSessionsActiveViewRequestKey, setAiSessionsActiveViewRequestKey] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState("accounts");
-  const [utilityPage, setUtilityPage] = useState(null);
+  const [utilityPage, setUtilityPage] = useState("tasks");
+  const activeQueue = !selectedTask && !selectedProjectId && ["inbox", "tasks", "work", "reviews"].includes(utilityPage)
+    ? utilityPage
+    : null;
+  const projectQueueTab = projectQueueTabs[selectedProjectId] || "tasks";
+  const projectRequestQueue = !selectedTask && selectedProjectId && projectQueueTab !== "tasks" ? projectQueueTab : null;
+  const { results: queueProviderResults, loadProvider: loadQueueProvider } = useQueueProviders(activeQueue || projectRequestQueue);
   const showActivity = utilityPage === "activity";
   const showAiAgents = utilityPage === "agents";
   const showFileSearch = utilityPage === "file-search";
@@ -247,7 +258,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [noticeKey, setNoticeKey] = useState(0);
   const activeOcrRunRef = useRef(0);
-  const navigationHistoryRef = useRef(createNavigationHistory());
+  const navigationHistoryRef = useRef(createNavigationHistory(tasksLocation()));
   const historyTraversalPendingRef = useRef(false);
   const navigationRunRef = useRef(0);
   const navigationContextRef = useRef(null);
@@ -282,6 +293,9 @@ function App() {
     if (currentUtilityPage === "activity") return activityLocation(currentActivityDate);
     if (currentUtilityPage === "agents") return agentsLocation();
     if (currentUtilityPage === "file-search") return fileSearchLocation();
+    if (currentUtilityPage === "tasks") return tasksLocation();
+    if (currentUtilityPage === "work") return workLocation();
+    if (currentUtilityPage === "reviews") return reviewsLocation();
     if (currentProjectId) return projectLocation(currentProjectId);
     return inboxLocation();
   }
@@ -300,35 +314,24 @@ function App() {
       return;
     }
 
+    const isProject = location.kind === "project";
+    const nextProjectId = isProject ? location.projectId : null;
+    const nextUtilityPage = isProject ? null : location.kind;
+    const nextActivityDate = location.kind === "activity"
+      ? location.date || formatLocalDate()
+      : navigationContextRef.current.activityDate;
+
     navigationContextRef.current = {
       ...navigationContextRef.current,
-      activityDate: location.kind === "activity"
-        ? location.date || formatLocalDate()
-        : navigationContextRef.current.activityDate,
-      selectedProjectId: location.kind === "project" ? location.projectId : null,
+      activityDate: nextActivityDate,
+      selectedProjectId: nextProjectId,
       selectedTask: null,
-      utilityPage: ["activity", "agents", "file-search"].includes(location.kind)
-        ? location.kind
-        : null,
+      utilityPage: nextUtilityPage,
     };
     setSelectedTask(null);
-    if (location.kind === "project") {
-      setUtilityPage(null);
-      setSelectedProjectId(location.projectId);
-    } else if (location.kind === "activity") {
-      setSelectedProjectId(null);
-      setActivityDate(location.date || formatLocalDate());
-      setUtilityPage("activity");
-    } else if (location.kind === "agents") {
-      setSelectedProjectId(null);
-      setUtilityPage("agents");
-    } else if (location.kind === "file-search") {
-      setSelectedProjectId(null);
-      setUtilityPage("file-search");
-    } else {
-      setSelectedProjectId(null);
-      setUtilityPage(null);
-    }
+    setSelectedProjectId(nextProjectId);
+    setUtilityPage(nextUtilityPage);
+    if (location.kind === "activity") setActivityDate(nextActivityDate);
   }
 
   function navigateToLocation(location, { replace = false, task = null } = {}) {
@@ -460,10 +463,9 @@ function App() {
     startupSyncEnabled: shellReady && isDesktopApp(),
   });
   const hasCalendarAccounts = calendarAccounts.some((account) => account.calendarEnabled !== false && (account.calendars || []).some((calendar) => account.provider !== "google" || calendar.enabled));
-  const isInboxVisible = !selectedTask && !utilityPage && !selectedProject;
   const todayCalendarData = useCalendarData({
     date: formatLocalDate(),
-    enabled: isInboxVisible,
+    enabled: activeQueue === "inbox" || showSettings,
     hasAccounts: hasCalendarAccounts,
     onError: reportError,
   });
@@ -563,6 +565,10 @@ function App() {
           if (shouldOpen) await workspaceTabsApi.activate("main");
           return;
         }
+        if (destination === SMART_INBOX_DESTINATION) {
+          const snapshot = await workspaceTabsApi.list();
+          if (!active || (snapshot.activeTabId === "main" && currentAppLocation().kind === "inbox")) return;
+        }
         flushSync(() => {
           if (destination === AI_SESSIONS_DESTINATION && aiSessionsVisible) {
             navigateToLocation(agentsLocation());
@@ -595,8 +601,10 @@ function App() {
         event.preventDefault();
       } else if (isWorkspaceShortcut(event, "i")) {
         event.preventDefault();
-        navigateToLocation(inboxLocation());
-        setSmartInboxFocusRequestKey((current) => current + 1);
+        if (currentAppLocation().kind !== "inbox") {
+          navigateToLocation(inboxLocation());
+          setSmartInboxFocusRequestKey((current) => current + 1);
+        }
       } else if (aiSessionsVisible && isWorkspaceShortcut(event, "b")) {
         event.preventDefault();
         navigateToLocation(agentsLocation());
@@ -620,17 +628,15 @@ function App() {
       setProjectConnectionIds([]);
       api.listTasks({ projectId: null }).then(setTasks).catch(reportError);
       refreshSmartInboxTodos().catch(reportError);
-      refreshRecentDirectoryFiles().catch(reportError);
     }
   }, [selectedProjectId]);
 
   async function refreshShell() {
-    const [projectList, connectionList, calendarAccountList, aiPromptList, directoryList, browserSettingsResult, commandSettingsResult, aiSessionSettingsResult, terminalSettingsResult, terminalFontList, terminalShellIntegrationResult, lifecycleSettingsResult, quickCaptureSettingsResult, recentFileList, todoList, activitySettingsResult] = await Promise.all([
+    const [projectList, connectionList, calendarAccountList, aiPromptList, browserSettingsResult, commandSettingsResult, aiSessionSettingsResult, terminalSettingsResult, terminalFontList, terminalShellIntegrationResult, lifecycleSettingsResult, quickCaptureSettingsResult, todoList, activitySettingsResult] = await Promise.all([
       api.listProjects(),
       api.listConnections(),
       api.listCalendarAccounts(),
       api.listAiPrompts(),
-      api.listDirectories(),
       api.listBrowserSettings(),
       api.listCommandSettings(),
       api.listAiSessionSettings(),
@@ -639,7 +645,6 @@ function App() {
       api.terminalShellIntegrationStatus(),
       api.lifecycleSettings(),
       api.quickCaptureSettings(),
-      api.listRecentDirectoryFiles(),
       api.listSmartInboxTodos(),
       api.listActivitySettings(),
     ]);
@@ -647,7 +652,6 @@ function App() {
     setConnections(connectionList);
     setCalendarAccounts(calendarAccountList);
     setAiPrompts(aiPromptList);
-    setDirectories(directoryList);
     setBrowserSettings(browserSettingsResult);
     setCommandSettings(commandSettingsResult);
     setActivitySettings(activitySettingsResult);
@@ -659,29 +663,12 @@ function App() {
     setLifecycleSettings(normalizeLifecycleSettings(lifecycleSettingsResult));
     setQuickCaptureSettings(quickCaptureSettingsResult);
     if (quickCaptureSettingsResult.error) showNotice(quickCaptureSettingsResult.error);
-    setRecentDirectoryFiles(recentFileList);
     setSmartInboxTodos(todoList);
     await api.listTasks({ projectId: selectedProjectId }).then(setTasks);
   }
 
-  async function refreshRecentDirectoryFiles() {
-    setRecentDirectoryFiles(await api.listRecentDirectoryFiles());
-  }
-
   async function refreshSmartInboxTodos() {
     setSmartInboxTodos(await api.listSmartInboxTodos());
-  }
-
-  async function refreshAllSmartInboxItems() {
-    const results = await Promise.allSettled([
-      refreshSmartInboxTodos(),
-      api.listTasks({ projectId: null }).then(setTasks),
-      refreshRecentDirectoryFiles(),
-    ]);
-
-    for (const result of results) {
-      if (result.status === "rejected") reportError(result.reason);
-    }
   }
 
   async function refreshProject(projectId = selectedProjectId) {
@@ -879,17 +866,6 @@ function App() {
     setPendingOcrDrop({ ...fileDrop, todoId: sourceTodoId });
   }, [readEmailDrop]);
 
-  const openRecentDirectoryFile = useCallback(async (file) => {
-    const result = await handleSmartFileDrop({
-      path: file.path,
-      name: file.name,
-      mimeType: "",
-    });
-    if (typeof result === "string" && result.trim()) {
-      showNotice(result);
-    }
-  }, [handleSmartFileDrop, showNotice]);
-
   function cancelOcrDrop() {
     activeOcrRunRef.current += 1;
     setIsOcrRunning(false);
@@ -1004,6 +980,14 @@ function App() {
     return result;
   }, [showNotice]);
 
+  const queueTitle = { inbox: "Inbox", tasks: "Tasks", work: "Work", reviews: "Reviews" }[activeQueue];
+  const queueSubtitle = {
+    inbox: "Capture notes, links, and files to organize later.",
+    tasks: "Keep track of your open tasks and assignments across projects.",
+    work: "Follow the pull requests and merge requests you have opened.",
+    reviews: "Find pull requests and merge requests waiting for your review.",
+  }[activeQueue];
+
   return (
     <AppShell
       projects={projects}
@@ -1011,7 +995,8 @@ function App() {
       selectedProject={selectedProject}
       selectedTask={selectedTask}
       selectedTaskProject={selectedTaskProject}
-      title={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
+      title={queueTitle || (showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined)}
+      subtitle={queueSubtitle}
       breadcrumbPage={showFileSearch ? "File Search" : showAiAgents ? "AI Agents" : showActivity ? "Activity" : undefined}
       isFileSearchSelected={showFileSearch}
       showFileSearch={fileSearchEnabled}
@@ -1024,7 +1009,11 @@ function App() {
       onClearNotice={clearNotice}
       onSelectProject={selectProject}
       onShowProjectSwitcher={() => requestProjectSwitcher()}
+      activeQueue={activeQueue}
       onShowInbox={showDashboard}
+      onShowTasks={() => navigateToLocation(tasksLocation())}
+      onShowWork={() => navigateToLocation(workLocation())}
+      onShowReviews={() => navigateToLocation(reviewsLocation())}
       onShowProject={showProjectFromBreadcrumb}
       onAddProject={() => setShowProjectForm(true)}
       showActivity={activitySettings.enabled}
@@ -1176,7 +1165,17 @@ function App() {
       ) : selectedProject ? (
         <ProjectWorkspaceView
           project={selectedProject}
+          activeTab={projectQueueTab}
+          onTabChange={(tab) => setProjectQueueTabs((current) => ({ ...current, [selectedProject.id]: tab }))}
+          providerResults={queueProviderResults}
+          onRefreshProvider={(provider) => loadQueueProvider(provider, true)}
+          onImportRequest={(_, url) => submitSmartInput(url, selectedProject.id).catch(reportError)}
           taskSearchFocusRequestKey={taskSearchFocusRequestKey}
+          onCreateTask={(title, body) => submitSmartInput(
+            [title, body].filter(Boolean).join("\n\n"),
+            selectedProject.id,
+            textParsedPayload(title),
+          )}
           tasks={tasks}
           resources={resources}
           localResources={localResources}
@@ -1201,7 +1200,7 @@ function App() {
           }}
           onDisconnectResource={async (id) => {
             await api.disconnectResource({ id });
-            await refreshProject(selectedProject.id);
+            setResources((current) => current.filter((resource) => resource.id !== id));
           }}
           onChooseLocalResourceDirectory={() => api.chooseLocalResourceDirectory()}
           onSaveLocalResource={async (payload) => {
@@ -1219,14 +1218,38 @@ function App() {
           }}
           onOpenTask={openTask}
         />
+      ) : activeQueue && activeQueue !== "inbox" ? (
+        <WorkQueueView
+          key={activeQueue}
+          queue={activeQueue}
+          projects={projects}
+          connections={connections}
+          providerResults={queueProviderResults}
+          onLoadProvider={loadQueueProvider}
+          onOpenTask={openTask}
+          onImportItem={(item, url) => submitSmartInput(
+            url,
+            null,
+            item.provider === "jira" ? { ...toParsedPayload(parseSmartInput(url)), connectionId: item.connectionId } : null,
+          ).catch(reportError)}
+        />
       ) : (
         <InboxView
-          tasks={tasks}
           projects={projects}
           smartInboxTodos={smartInboxTodos}
-          recentDirectoryFiles={recentDirectoryFiles}
           smartInputFocusRequestKey={smartInboxFocusRequestKey}
-          onSubmit={(input) => captureSmartInboxText(input).catch(reportError)}
+          calendarSidebar={(
+            <InboxCalendar
+              calendar={todayCalendarData}
+              hasAccounts={hasCalendarAccounts}
+              onReconnect={reconnectGoogleCalendarAccount}
+              onShowSettings={() => {
+                setSettingsInitialSection("accounts");
+                setShowSettings(true);
+              }}
+            />
+          )}
+          onSubmit={captureSmartInboxText}
           onFileDrop={
             pendingOcrDrop || pendingTaskReview || isEmailReading
               ? undefined
@@ -1235,29 +1258,6 @@ function App() {
           onEditTodo={setEditingSmartInboxTodo}
           onOpenTodo={(todo) => promoteSmartInboxTodo(todo).catch(reportError)}
           onDeleteTodo={(todo) => deleteSmartInboxTodo(todo).catch(reportError)}
-          onOpenRecentFile={
-            pendingOcrDrop || pendingTaskReview || isEmailReading
-              ? undefined
-              : openRecentDirectoryFile
-          }
-          onRefreshAll={refreshAllSmartInboxItems}
-          onRefreshRecentFiles={() => refreshRecentDirectoryFiles().catch(reportError)}
-          onLoadProviderItems={(provider) => api.listSmartInboxProviderItems({ provider })}
-          onSyncProviderItems={(provider) => api.syncSmartInboxProviderItems({ provider })}
-          onLoadProviderSources={(provider) => api.listSmartInboxProviderSources({ provider })}
-          onUpdateProviderSources={(provider, changes) => api.updateSmartInboxProviderSources({ provider, changes })}
-          onOpenReviewRequest={(input, item) => submitSmartInput(input, null, item?.provider === "jira" ? { ...toParsedPayload(parseSmartInput(input)), connectionId: item.connectionId } : null).catch(reportError)}
-          onOpenTask={openTask}
-          calendarEvents={todayCalendarData.events}
-          calendarSyncRuns={todayCalendarData.syncRuns}
-          isCalendarSyncing={todayCalendarData.isSyncing}
-          hasCalendarAccounts={hasCalendarAccounts}
-          onRefreshCalendar={todayCalendarData.refresh}
-          onReconnectCalendarAccount={reconnectGoogleCalendarAccount}
-          onShowCalendarSettings={() => {
-            setSettingsInitialSection("accounts");
-            setShowSettings(true);
-          }}
         />
       )}
 
@@ -1405,7 +1405,6 @@ function App() {
         <SettingsDialog
           connections={connections}
           aiPrompts={aiPrompts}
-          directories={directories}
           detectedAiSources={detectedAiSources}
           browserSettings={browserSettings}
           commandSettings={commandSettings}
@@ -1481,18 +1480,6 @@ function App() {
             }
           }}
           onChooseDirectory={() => api.chooseDirectory()}
-          onSaveDirectory={async (payload) => {
-            await api.saveDirectory(payload);
-            setDirectories(await api.listDirectories());
-            await refreshRecentDirectoryFiles();
-            showNotice("Directory saved.");
-          }}
-          onDeleteDirectory={async (id) => {
-            await api.deleteDirectory({ id });
-            setDirectories(await api.listDirectories());
-            await refreshRecentDirectoryFiles();
-            showNotice("Directory removed.");
-          }}
           onSaveBrowserSettings={async (payload) => {
             const nextBrowserSettings = await api.saveBrowserSettings(payload);
             setBrowserSettings(nextBrowserSettings);
@@ -1586,7 +1573,7 @@ function App() {
           onUpdateCalendarCollections={async (selections) => {
             const accounts = await api.updateCalendarCollections({ selections });
             setCalendarAccounts(accounts);
-            if (isInboxVisible) await todayCalendarData.reload();
+            await todayCalendarData.reload();
             if (showActivity) await activityCalendarData.reload();
             return accounts;
           }}

@@ -4,6 +4,18 @@ export function inboxLocation() {
   return { kind: "inbox" };
 }
 
+export function tasksLocation() {
+  return { kind: "tasks" };
+}
+
+export function workLocation() {
+  return { kind: "work" };
+}
+
+export function reviewsLocation() {
+  return { kind: "reviews" };
+}
+
 export function projectLocation(projectId) {
   return { kind: "project", projectId };
 }
@@ -47,6 +59,10 @@ export function appLocationKey(location) {
       return "agents";
     case "file-search":
       return "file-search";
+    case "tasks":
+    case "reviews":
+    case "work":
+      return location.kind;
     default:
       return "inbox";
   }

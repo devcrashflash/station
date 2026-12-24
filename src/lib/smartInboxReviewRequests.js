@@ -7,7 +7,6 @@ export function reviewRequestSubtitle(item) {
     item?.contextPath || item?.repoPath,
     item?.contextDetail,
     item?.number ? requestNumberLabel(item.provider, item.number) : null,
-    item?.connectionName,
     providerItemDateLabel(item),
   ];
   return parts.filter(Boolean).join(" · ");
